@@ -23,7 +23,10 @@ var ErrUnsupported = errors.New("no picture or video to show")
 // FFmpeg runs the ffmpeg and ffprobe programs found at New.
 type FFmpeg struct{ ffmpeg, ffprobe string }
 
-// New looks for ffmpeg and ffprobe in the PATH.
+// New looks for ffmpeg and ffprobe in the PATH. It refuses an ffprobe that
+// cannot list stream groups: without them a picture made of tiles (a phone
+// HEIC) would be taken for its first tile, and an ffprobe that does not know
+// the option fails on every file, which would mark the whole library as failed.
 func New() (*FFmpeg, error) {
 	f := &FFmpeg{}
 	var err error
@@ -32,6 +35,13 @@ func New() (*FFmpeg, error) {
 	}
 	if f.ffprobe, err = exec.LookPath("ffprobe"); err != nil {
 		return nil, fmt.Errorf("ffprobe not found: %w", err)
+	}
+	help, err := f.run(context.Background(), f.ffprobe, "", "-hide_banner", "-h", "long")
+	if err != nil {
+		return nil, fmt.Errorf("ask ffprobe for its options: %w", err)
+	}
+	if !bytes.Contains(help, []byte("-show_stream_groups")) {
+		return nil, errors.New("ffprobe is too old: it lacks -show_stream_groups (tested with ffmpeg 9.0)")
 	}
 	return f, nil
 }
@@ -177,7 +187,9 @@ func (f *FFmpeg) run(ctx context.Context, program, path string, args ...string) 
 		}
 		msg := strings.TrimSpace(stderr.String())
 		for _, p := range []string{path, filepath.ToSlash(path), filepath.Dir(path), filepath.ToSlash(filepath.Dir(path))} {
-			msg = strings.ReplaceAll(msg, p, "<file>")
+			if path != "" {
+				msg = strings.ReplaceAll(msg, p, "<file>")
+			}
 		}
 		return nil, fmt.Errorf("%s failed: %v: %s", filepath.Base(program), err, msg)
 	}
