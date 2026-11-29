@@ -1,0 +1,31 @@
+# Server
+/server/bin/
+/server/data/
+*.exe
+*.test
+*.out
+
+# Flutter / Dart (the app's own .gitignore covers the generated platform folders)
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+/app/build/
+
+# Android signing material must never be committed
+*.jks
+*.keystore
+key.properties
+
+# Local data and secrets
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+
+# Editors and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
