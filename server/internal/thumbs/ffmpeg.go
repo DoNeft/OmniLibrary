@@ -142,7 +142,9 @@ type Output struct {
 	LongSide int
 }
 
-// Render decodes the file once and writes every output from that one decoding.
+// Render decodes the file once and writes every output from that one decoding,
+// with one thread for the decoder, the filters and each encoder: the pool of
+// workers is what uses the cores.
 // A video is read from the instant seek; a GIF or any other picture gives its
 // first frame. The picture is turned upright, as the viewer will show it.
 func (f *FFmpeg) Render(ctx context.Context, path string, seek time.Duration, outs ...Output) error {
@@ -160,11 +162,11 @@ func (f *FFmpeg) Render(ctx context.Context, path string, seek time.Duration, ou
 	for i, o := range outs {
 		graph += fmt.Sprintf(";[s%d]scale=w='if(gt(iw,ih),min(%[2]d,iw),-2)':h='if(gt(iw,ih),-2,min(%[2]d,ih))'[o%[1]d]", i, o.LongSide)
 	}
-	args = append(args, "-filter_complex", graph)
+	args = append(args, "-filter_complex_threads", "1", "-filter_complex", graph)
 	// compression_level 2 instead of the default 4: a 1920 px preview takes a
 	// third less time to encode, for a file 2 % bigger (measured, M5).
 	for i, o := range outs {
-		args = append(args, "-map", fmt.Sprintf("[o%d]", i), "-frames:v", "1",
+		args = append(args, "-map", fmt.Sprintf("[o%d]", i), "-frames:v", "1", "-threads", "1",
 			"-c:v", "libwebp", "-quality", "75", "-compression_level", "2", "-f", "webp", "-y", o.Path)
 	}
 	_, err := f.run(ctx, f.ffmpeg, path, args...)
