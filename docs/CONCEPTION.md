@@ -342,7 +342,7 @@ La configuration de démarrage (port, mode TLS, domaine) est modifiable depuis l
 ### Livrables
 - **Windows** : Flutter produit un dossier (exe + bibliothèques), pas un `.exe` autonome. Livrable : **`OmniLibrary-Setup.exe`** (installeur Inno Setup, avec règle de pare-feu optionnelle) et une archive portable. **[mon choix]**
 - **Android** : APK signé avec une clé conservée hors du dépôt (secrets GitHub). APK par architecture plus un APK universel, installation hors Play Store (le Play Store et F-Droid sont hors V1).
-- **Systèmes minimaux** : Windows 10 (64 bits) ; Android 8.0 (API 26) ou plus, à confirmer selon le minimum de la version de Flutter retenue au jalon M0. Appareils de test : Samsung Galaxy S26 et PC Windows 10.
+- **Systèmes minimaux** : Windows 10 (64 bits) ; Android 8.0 (API 26) ou plus. Confirmé au jalon M0 : Flutter 3.50 accepte dès l'API 24, et `minSdk = 26` est fixé explicitement dans `app/android/app/build.gradle.kts`. Appareils de test : Samsung Galaxy S26 et PC Windows 10.
 - **Signature Windows** **[décidé]** : sans certificat, SmartScreen affiche un avertissement au premier lancement. On tente la signature gratuite pour projets open source (par exemple SignPath Foundation) avant la release ; si elle n'est pas obtenue, l'avertissement est documenté dans le README.
 - **Release** : sur tag `v*`, GitHub Actions compile les binaires serveur (CGO désactivé), publie l'image Docker, l'installeur Windows et les APK, joint les sommes SHA-256.
 
