@@ -36,6 +36,7 @@ type Session struct {
 	CreatedAt  time.Time
 	LastSeenAt time.Time
 	ExpiresAt  time.Time
+	IsAdmin    bool // set by Authenticate only
 }
 
 // Login checks the password and opens a session for this device. The token
@@ -106,9 +107,12 @@ func (s *Service) checkCredentials(ip, name, password string) (string, error) {
 // Authenticate resolves a bearer token to its live session.
 func (s *Service) Authenticate(token string) (Session, error) {
 	now := s.now()
-	sess, err := scanSession(s.db.QueryRow(`SELECT id, user_id, device_name, created_at, last_seen_at, expires_at
-		FROM sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?`,
-		hashToken(token), now.Unix()))
+	var admin bool
+	sess, err := scanSession(s.db.QueryRow(`SELECT s.id, s.user_id, s.device_name, s.created_at, s.last_seen_at, s.expires_at, u.is_admin
+		FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`,
+		hashToken(token), now.Unix()), &admin)
+	sess.IsAdmin = admin
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrUnauthenticated
 	}
@@ -164,10 +168,13 @@ func (s *Service) Revoke(userID, sessionID string) error {
 
 type rowScanner interface{ Scan(dest ...any) error }
 
-func scanSession(r rowScanner) (Session, error) {
+// scanSession reads the columns of a session, then any extra columns the
+// query adds after them.
+func scanSession(r rowScanner, extra ...any) (Session, error) {
 	var sess Session
 	var created, seen, expires int64
-	if err := r.Scan(&sess.ID, &sess.UserID, &sess.DeviceName, &created, &seen, &expires); err != nil {
+	dest := append([]any{&sess.ID, &sess.UserID, &sess.DeviceName, &created, &seen, &expires}, extra...)
+	if err := r.Scan(dest...); err != nil {
 		return Session{}, err
 	}
 	sess.CreatedAt, sess.LastSeenAt, sess.ExpiresAt = time.Unix(created, 0), time.Unix(seen, 0), time.Unix(expires, 0)

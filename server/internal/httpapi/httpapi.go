@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/DoNeft/OmniLibrary/server/internal/auth"
+	"github.com/DoNeft/OmniLibrary/server/internal/media"
 )
 
 // Info is the public description of the server, served by GET /api/v1/info.
@@ -21,6 +22,7 @@ type Info struct {
 
 type api struct {
 	auth *auth.Service
+	lib  *media.Library
 	log  *slog.Logger
 }
 
@@ -29,8 +31,8 @@ type api struct {
 // Access is denied by default: a route is public only if it is registered
 // below without private(), and every unknown /api/v1/ path goes through
 // private() too, so a route added later is closed until someone opens it.
-func NewHandler(info Info, svc *auth.Service, log *slog.Logger) http.Handler {
-	a := &api{auth: svc, log: log}
+func NewHandler(info Info, svc *auth.Service, lib *media.Library, log *slog.Logger) http.Handler {
+	a := &api{auth: svc, lib: lib, log: log}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", healthz)
@@ -46,6 +48,12 @@ func NewHandler(info Info, svc *auth.Service, log *slog.Logger) http.Handler {
 	mux.Handle("POST /api/v1/auth/logout", a.private(a.logout))
 	mux.Handle("GET /api/v1/auth/sessions", a.private(a.listSessions))
 	mux.Handle("DELETE /api/v1/auth/sessions/{id}", a.private(a.revokeSession))
+	mux.Handle("POST /api/v1/media", a.private(a.upload))
+	mux.Handle("POST /api/v1/media/exists", a.private(a.exists))
+	mux.Handle("GET /api/v1/sources", a.admin(a.listSources))
+	mux.Handle("POST /api/v1/sources", a.admin(a.addSource))
+	mux.Handle("DELETE /api/v1/sources/{id}", a.admin(a.deleteSource))
+	mux.Handle("POST /api/v1/sources/{id}/scan", a.admin(a.scanSource))
 	mux.Handle("/api/v1/", a.private(func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 		writeProblem(w, http.StatusNotFound, "not_found", "Not found.")
 	}))
