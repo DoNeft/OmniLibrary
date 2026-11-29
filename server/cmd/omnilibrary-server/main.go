@@ -2,26 +2,81 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
-	"log"
+	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
+	"github.com/DoNeft/OmniLibrary/server/internal/config"
 	"github.com/DoNeft/OmniLibrary/server/internal/httpapi"
+	"github.com/DoNeft/OmniLibrary/server/internal/store"
 )
 
-func main() {
-	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
-	flag.Parse()
+// version is set at build time: go build -ldflags "-X main.version=1.2.3".
+var version = "dev"
 
-	// Plain HTTP on loopback only: TLS arrives with milestone M3.
-	srv := &http.Server{
-		Addr:              *addr,
-		Handler:           httpapi.NewHandler(),
-		ReadHeaderTimeout: 10 * time.Second,
+func main() {
+	cfg, err := config.Load(os.Args[1:], os.Getenv)
+	if errors.Is(err, flag.ErrHelp) {
+		return
 	}
-	log.Printf("listening on %s", *addr)
-	if err := srv.ListenAndServe(); err != nil {
-		log.Fatalf("serve: %v", err)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "omnilibrary-server:", err)
+		os.Exit(2)
 	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err = run(ctx, cfg, log)
+	stop()
+	if err != nil {
+		log.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+// run serves until ctx is cancelled. Plain HTTP for now: TLS arrives with M3.
+func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	db, err := store.Open(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	log.Info("listening", "addr", ln.Addr().String(), "version", version)
+
+	handler := httpapi.NewHandler(httpapi.Info{Name: "OmniLibrary", Version: version})
+	return serve(ctx, ln, httpapi.Logging(log, handler))
+}
+
+// serve answers on ln until ctx is cancelled, then lets requests in flight
+// finish. A failure of the listener itself is returned at once.
+func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	failed := make(chan error, 1)
+	go func() { failed <- srv.Serve(ln) }()
+
+	select {
+	case err := <-failed:
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+	}
+
+	grace, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(grace); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+	return nil
 }
