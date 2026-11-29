@@ -1,0 +1,8 @@
+# Same line endings on every machine: gofmt and CI reject CRLF in Go files.
+* text=auto
+*.go text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.png binary
+*.ico binary
