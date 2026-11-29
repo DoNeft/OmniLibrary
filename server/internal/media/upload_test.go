@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +31,7 @@ func newLibrary(t *testing.T) (*Library, *sql.DB, string) {
 	if _, err := db.Exec(`INSERT INTO users (id, name, password_hash, created_at) VALUES ('u', 'u', 'x', 0)`); err != nil {
 		t.Fatal(err)
 	}
-	lib, err := New(db, dir)
+	lib, err := New(db, dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +186,7 @@ func TestStartupSweepsInterruptedUploads(t *testing.T) {
 	if err := os.WriteFile(stray, []byte("half a file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(db, dir); err != nil {
+	if _, err := New(db, dir, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(stray); !errors.Is(err, fs.ErrNotExist) {

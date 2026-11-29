@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,7 @@ func (e *DuplicateError) Error() string { return "already in the library as " + 
 // external folders are indexed in place.
 type Library struct {
 	db        *sql.DB
+	log       *slog.Logger
 	dataDir   string
 	maxUpload int64
 }
@@ -52,7 +54,7 @@ type Media struct {
 
 // New prepares the folders of the library. Temporary files left by an
 // interrupted upload are removed: nothing else is writing to them.
-func New(db *sql.DB, dataDir string) (*Library, error) {
+func New(db *sql.DB, dataDir string, log *slog.Logger) (*Library, error) {
 	tmp := filepath.Join(dataDir, "tmp")
 	if err := os.RemoveAll(tmp); err != nil {
 		return nil, fmt.Errorf("clean temporary files: %w", err)
@@ -62,7 +64,7 @@ func New(db *sql.DB, dataDir string) (*Library, error) {
 			return nil, fmt.Errorf("create %s folder: %w", filepath.Base(d), err)
 		}
 	}
-	return &Library{db: db, dataDir: dataDir, maxUpload: defaultMaxUpload}, nil
+	return &Library{db: db, log: log, dataDir: dataDir, maxUpload: defaultMaxUpload}, nil
 }
 
 // Upload reads r once: the type is sniffed from the first bytes, the SHA-256
