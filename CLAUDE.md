@@ -13,7 +13,7 @@ Stockage d'images, GIF et vidéos auto-hébergé. Un **serveur** qui stocke, une
 ## Arborescence
 
 ```
-server/   module Go : cmd/omnilibrary-server, internal/{config,store,auth,media,jobs,httpapi,tlsconf}
+server/   module Go : cmd/omnilibrary-server, internal/{config,store,auth,media,thumbs,jobs,httpapi,tlsconf}
 app/      projet Flutter : lib/core/*, lib/features/*
 deploy/   Dockerfile, compose.yaml, script d'installeur Windows
 docs/     CONCEPTION.md
@@ -27,6 +27,7 @@ Serveur, depuis `server/` :
 - Lancer : `go run ./cmd/omnilibrary-server` (écoute en HTTPS sur `127.0.0.1:8080`, base dans `server/data/`), puis `curl --cacert data/tls/cert.pem https://localhost:8080/healthz` et `/api/v1/info` (le certificat auto-signé est créé au premier lancement dans `data/tls/`)
 - Réglages (priorité : options > variables > fichier JSON > défauts) : `-addr` / `OMNILIBRARY_ADDR`, `-data` / `OMNILIBRARY_DATA`, `-log-level` / `OMNILIBRARY_LOG_LEVEL`, `-config` / `OMNILIBRARY_CONFIG`, `-tls` / `OMNILIBRARY_TLS` (`private` par défaut, ou `domain`), `-domain` / `OMNILIBRARY_DOMAIN` (clés du fichier : `addr`, `data_dir`, `log_level`, `tls`, `domain`). Le mode `domain` écoute sur `:443` par défaut et sur `:80` pour le défi Let's Encrypt
 - Go n'est pas dans le PATH sur cette machine : `C:\Users\Hassine\dev\tools\go\bin`
+- Miniatures : `ffmpeg` et `ffprobe` doivent être dans le `PATH` (installés par winget sur cette machine). Sans eux le serveur démarre avec un avertissement et les médias restent `pending` ; les tests qui en ont besoin sont ignorés. Débit des miniatures : `go test ./internal/media -run NONE -bench Previews -benchtime 1x`
 
 Appli, depuis `app/` :
 - Contrôles : `flutter pub get`, `flutter analyze`, `flutter test`
