@@ -9,6 +9,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -245,10 +247,16 @@ func TestSourcesLifecycle(t *testing.T) {
 
 func TestAddSourceRefusesBadPaths(t *testing.T) {
 	h, token, _ := configuredEnv(t)
+	// An existing folder reached through "..", so that only that check can refuse it.
+	elsewhere := t.TempDir()
+	if err := os.Mkdir(filepath.Join(elsewhere, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
 	for name, path := range map[string]string{
 		"relative":         "photos",
-		"parent reference": t.TempDir() + "/../x",
-		"missing":          t.TempDir() + "/nothing",
+		"parent reference": elsewhere + sep + "sub" + sep + "..",
+		"missing":          elsewhere + sep + "nothing",
 	} {
 		rec := call(t, h, "POST", "/api/v1/sources", token, fmt.Sprintf(`{"path":%q}`, path))
 		if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "invalid_path" {
