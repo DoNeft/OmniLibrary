@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/DoNeft/OmniLibrary/server/internal/auth"
 	"github.com/DoNeft/OmniLibrary/server/internal/config"
 	"github.com/DoNeft/OmniLibrary/server/internal/httpapi"
 	"github.com/DoNeft/OmniLibrary/server/internal/store"
@@ -50,13 +51,23 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer db.Close()
 
+	accounts, err := auth.New(db)
+	if err != nil {
+		return err
+	}
+
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
 	log.Info("listening", "addr", ln.Addr().String(), "version", version)
+	// The one place a secret is logged on purpose: the owner has no other way
+	// to read it. It stops working once the administrator exists.
+	if code := accounts.SetupCode(); code != "" {
+		log.Warn("first start: enter this code in the app to create the administrator", "setup_code", code)
+	}
 
-	handler := httpapi.NewHandler(httpapi.Info{Name: "OmniLibrary", Version: version})
+	handler := httpapi.NewHandler(httpapi.Info{Name: "OmniLibrary", Version: version}, accounts, log)
 	return serve(ctx, ln, httpapi.Logging(log, handler))
 }
 
