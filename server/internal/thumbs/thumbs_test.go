@@ -215,3 +215,18 @@ func TestStoppingKillsTheProcess(t *testing.T) {
 		t.Error("probe ran after cancellation")
 	}
 }
+
+// ffmpeg names the output it cannot write: that is a path inside the data
+// folder, which must not reach the logs either.
+func TestErrorDoesNotShowTheOutputFolder(t *testing.T) {
+	f := newFFmpeg(t)
+	src := testFile(t, "a.jpg", still...)
+	out := filepath.Join(t.TempDir(), "no-such-folder", "thumb.webp")
+	err := f.Render(t.Context(), src, 0, Output{out, 360})
+	if err == nil {
+		t.Fatal("rendered into a folder that does not exist")
+	}
+	if dir := filepath.Dir(out); strings.Contains(err.Error(), dir) || strings.Contains(err.Error(), filepath.ToSlash(dir)) {
+		t.Errorf("the error shows the folder: %v", err)
+	}
+}

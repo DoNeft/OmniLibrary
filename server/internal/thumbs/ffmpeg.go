@@ -36,7 +36,7 @@ func New() (*FFmpeg, error) {
 	if f.ffprobe, err = exec.LookPath("ffprobe"); err != nil {
 		return nil, fmt.Errorf("ffprobe not found: %w", err)
 	}
-	help, err := f.run(context.Background(), f.ffprobe, "", "-hide_banner", "-h", "long")
+	help, err := f.run(context.Background(), f.ffprobe, nil, "-hide_banner", "-h", "long")
 	if err != nil {
 		return nil, fmt.Errorf("ask ffprobe for its options: %w", err)
 	}
@@ -80,7 +80,7 @@ type probeOutput struct {
 // Probe reads the size, duration and creation date of a file without decoding
 // any picture, so that the caller can refuse a huge one before ffmpeg opens it.
 func (f *FFmpeg) Probe(ctx context.Context, path string) (Info, error) {
-	out, err := f.run(ctx, f.ffprobe, path, "-v", "error", "-protocol_whitelist", "file",
+	out, err := f.run(ctx, f.ffprobe, []string{path}, "-v", "error", "-protocol_whitelist", "file",
 		"-print_format", "json", "-show_format", "-show_streams", "-show_stream_groups", "file:"+path)
 	if err != nil {
 		return Info{}, err
@@ -169,14 +169,18 @@ func (f *FFmpeg) Render(ctx context.Context, path string, seek time.Duration, ou
 		args = append(args, "-map", fmt.Sprintf("[o%d]", i), "-frames:v", "1", "-threads", "1",
 			"-c:v", "libwebp", "-quality", "75", "-compression_level", "2", "-f", "webp", "-y", o.Path)
 	}
-	_, err := f.run(ctx, f.ffmpeg, path, args...)
+	hide := []string{path}
+	for _, o := range outs {
+		hide = append(hide, filepath.Dir(o.Path)) // inside the data folder
+	}
+	_, err := f.run(ctx, f.ffmpeg, hide, args...)
 	return err
 }
 
 // run executes a program with a time limit and returns its standard output.
-// The error carries what the program said, without any file path: errors end
-// up in logs and in the jobs table.
-func (f *FFmpeg) run(ctx context.Context, program, path string, args ...string) ([]byte, error) {
+// The error carries what the program said, without the paths in hide (and the
+// folders of the files among them): errors end up in logs and in the jobs table.
+func (f *FFmpeg) run(ctx context.Context, program string, hide []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, args...)
@@ -188,9 +192,9 @@ func (f *FFmpeg) run(ctx context.Context, program, path string, args ...string) 
 			return nil, fmt.Errorf("%s: %w", filepath.Base(program), ctx.Err())
 		}
 		msg := strings.TrimSpace(stderr.String())
-		for _, p := range []string{path, filepath.ToSlash(path), filepath.Dir(path), filepath.ToSlash(filepath.Dir(path))} {
-			if path != "" {
-				msg = strings.ReplaceAll(msg, p, "<file>")
+		for _, p := range hide {
+			for _, q := range []string{p, filepath.ToSlash(p), filepath.Dir(p), filepath.ToSlash(filepath.Dir(p))} {
+				msg = strings.ReplaceAll(msg, q, "<file>")
 			}
 		}
 		return nil, fmt.Errorf("%s failed: %v: %s", filepath.Base(program), err, msg)
