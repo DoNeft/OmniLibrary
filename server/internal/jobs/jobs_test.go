@@ -115,13 +115,23 @@ func TestFailingJobIsRetriedThenKept(t *testing.T) {
 	}
 }
 
-func TestUnknownTypeFailsAtOnce(t *testing.T) {
+// A type without handler (a feature that is not available, like ffmpeg) is
+// left alone, not failed: it must run once the feature is there.
+func TestJobsWithoutHandlerStayQueued(t *testing.T) {
 	db, src := newDB(t)
-	q := newQueue(db, nil)
+	var ran atomic.Int32
+	q := newQueue(db, map[string]Handler{"scan": func(context.Context, Job) error { ran.Add(1); return nil }})
 	if err := Enqueue(db, "scan", "", src); err != nil {
 		t.Fatal(err)
 	}
-	runUntil(t, q, 1, func() bool { return count(t, db, "state = 'failed' AND attempts = 1") == 1 })
+	if _, err := db.Exec(`INSERT INTO jobs (type, source_id, created_at) VALUES ('probe', ?, 0)`, src); err != nil {
+		t.Fatal(err)
+	}
+	runUntil(t, q, 1, func() bool { return ran.Load() == 1 })
+	time.Sleep(50 * time.Millisecond) // time for a wrong claim of the other job
+	if n := count(t, db, "type = 'probe' AND state = 'queued' AND attempts = 0"); n != 1 {
+		t.Errorf("the job without handler was touched")
+	}
 }
 
 // A killed server leaves jobs in 'running': they must run again, unless they

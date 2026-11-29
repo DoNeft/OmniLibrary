@@ -1,5 +1,5 @@
-// Package jobs is the persistent work queue: scans and hashes now, thumbnails
-// later. Jobs live in SQLite, so a restart, even a brutal one, loses nothing.
+// Package jobs is the persistent work queue: scans, hashes, probes and
+// thumbnails. Jobs live in SQLite, so a restart, even a brutal one, loses nothing.
 package jobs
 
 import (
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -32,11 +33,22 @@ type Queue struct {
 	db       *sql.DB
 	log      *slog.Logger
 	handlers map[string]Handler
+	claimSQL string
 	poll     time.Duration // how long an idle worker waits before looking again
 }
 
+// New prepares a queue that runs the types of job it has a handler for. Jobs
+// of any other type stay queued, so that a feature missing today (no ffmpeg)
+// picks its work up as soon as it is there.
 func New(db *sql.DB, log *slog.Logger, handlers map[string]Handler) *Queue {
-	return &Queue{db: db, log: log, handlers: handlers, poll: time.Second}
+	quoted := make([]string, 0, len(handlers))
+	for typ := range handlers {
+		quoted = append(quoted, "'"+strings.ReplaceAll(typ, "'", "''")+"'")
+	}
+	claimSQL := `UPDATE jobs SET state = 'running', attempts = attempts + 1
+		WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND type IN (` + strings.Join(quoted, ",") + `) ORDER BY id LIMIT 1)
+		RETURNING id, type, media_id, source_id, attempts`
+	return &Queue{db: db, log: log, handlers: handlers, claimSQL: claimSQL, poll: time.Second}
 }
 
 // Execer is a *sql.DB or a *sql.Tx, so that a job can be queued in the same
@@ -105,22 +117,14 @@ func (q *Queue) work(ctx context.Context) {
 // cannot get the same one.
 func (q *Queue) claim() (j Job, attempts int, err error) {
 	var media, source sql.NullString
-	err = q.db.QueryRow(`UPDATE jobs SET state = 'running', attempts = attempts + 1
-		WHERE id = (SELECT id FROM jobs WHERE state = 'queued' ORDER BY id LIMIT 1)
-		RETURNING id, type, media_id, source_id, attempts`).Scan(&j.ID, &j.Type, &media, &source, &attempts)
+	err = q.db.QueryRow(q.claimSQL).Scan(&j.ID, &j.Type, &media, &source, &attempts)
 	j.MediaID, j.SourceID = media.String, source.String
 	return j, attempts, err
 }
 
 func (q *Queue) handle(ctx context.Context, j Job) error {
-	h, ok := q.handlers[j.Type]
-	if !ok {
-		return errUnknownType
-	}
-	return h(ctx, j)
+	return q.handlers[j.Type](ctx, j)
 }
-
-var errUnknownType = errors.New("unknown job type")
 
 func (q *Queue) finish(j Job, attempts int, err error) {
 	var dbErr error
@@ -130,7 +134,7 @@ func (q *Queue) finish(j Job, attempts int, err error) {
 	case errors.Is(err, context.Canceled):
 		// Interrupted by a shutdown, not by a fault: the attempt does not count.
 		_, dbErr = q.db.Exec(`UPDATE jobs SET state = 'queued', attempts = attempts - 1 WHERE id = ?`, j.ID)
-	case attempts >= maxAttempts || errors.Is(err, errUnknownType):
+	case attempts >= maxAttempts:
 		q.log.Error("job failed", "type", j.Type, "job", j.ID, "error", err)
 		_, dbErr = q.db.Exec(`UPDATE jobs SET state = 'failed', error = ? WHERE id = ?`, err.Error(), j.ID)
 	default:
