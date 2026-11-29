@@ -22,6 +22,7 @@ Ce qui rend le projet particulier :
 
 ### Objectifs V1
 - Bibliothèque complète : grille, visionneuse (zoom, swipe), recherche, tri (dont par **date de prise de vue**, lue dans l'EXIF), filtres (type, tag, date, favoris), upload, suppression, albums, favoris, corbeille, détection de doublons exacts.
+- **Import en lot** : un dossier entier sur Windows (sélection ou glisser-déposer), un ou plusieurs albums de la galerie sur Android ; chaque sous-dossier devient un album OmniLibrary.
 - Lecture de toutes les images courantes, des GIF et des vidéos (pas de lecteur de musique).
 - Tags libres avec couleur, assignation individuelle et en lot.
 - Diaporama aléatoire configurable, avec pause et reprise.
@@ -31,7 +32,7 @@ Ce qui rend le projet particulier :
 - Livrables : installeur Windows (`.exe`), `.apk` Android, binaires serveur, image Docker.
 
 ### Non-objectifs V1 (reportés en V2 ou plus)
-- Sauvegarde automatique de la galerie du téléphone **[décidé]**.
+- Sauvegarde automatique de la galerie du téléphone **[décidé]** (l'import ponctuel d'un album de galerie, lui, est en V1).
 - Partage par lien temporaire **[décidé]**.
 - Panneau EXIF détaillé et carte des lieux **[décidé]**.
 - Cache hors-ligne sur Android **[décidé]**.
@@ -54,7 +55,7 @@ Ce qui rend le projet particulier :
 |---|---|
 | Accès | Deux modes au choix à l'installation : **réseau privé (Tailscale / WireGuard / LAN)** ou **exposition Internet** |
 | Comptes | **Un compte en V1**, base prête pour plusieurs |
-| Entrée des fichiers | **Upload depuis l'appli + dossier existant du serveur** indexé sur place |
+| Entrée des fichiers | **Upload depuis l'appli + dossier existant du serveur** indexé sur place ; **import d'un dossier entier** (chaque sous-dossier devient un album) sur Windows ; **import d'un album de la galerie** (il devient un album OL) sur Android |
 | Volume visé | **10 000 à 100 000 fichiers** |
 | Swipe | **Diaporama auto aléatoire + swipe manuel** |
 | Tags | **Tags libres avec couleur** |
@@ -93,11 +94,11 @@ Sources : [comparatif Tauri/Flutter](https://rustify.rs/articles/rust-tauri-vs-f
 Le « comment » a été confié à l'assistant ; ces choix sont donc **[mon choix]**.
 
 ### 5.1 Client
-| Option | Avantages | Inconvénients |
-|---|---|---|
-| **Flutter** (retenu) | Une base de code, rendu identique, `media_kit` pour la vidéo, bon contrôle des performances de défilement | Binaire plus gros (≈ 25–80 Mo) ; Windows livré en dossier, donc installeur nécessaire |
-| Tauri 2 | Très léger, front web | Android moins mûr, WebView Android plus lente, écosystème vidéo plus mince |
-| Kotlin + client Windows séparé | Natif | Deux bases de code : contraire à la simplicité |
+| Option                         | Avantages                                                                                                 | Inconvénients                                                                         |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **Flutter** (retenu)           | Une base de code, rendu identique, `media_kit` pour la vidéo, bon contrôle des performances de défilement | Binaire plus gros (≈ 25–80 Mo) ; Windows livré en dossier, donc installeur nécessaire |
+| Tauri 2                        | Très léger, front web                                                                                     | Android moins mûr, WebView Android plus lente, écosystème vidéo plus mince            |
+| Kotlin + client Windows séparé | Natif                                                                                                     | Deux bases de code : contraire à la simplicité                                        |
 
 ### 5.2 Serveur
 | Option | Avantages | Inconvénients |
@@ -151,22 +152,40 @@ Principes :
 - Vidéos : MP4, MKV, WebM, MOV, AVI et autres selon les codecs de libmpv.
 - Le type est déterminé par les **octets d'en-tête**, jamais par l'extension.
 
+### Import en lot : dossier entier ou album de galerie **[décidé]**
+Sur Windows, l'utilisateur importe **un dossier entier** (sélecteur de dossier, ou glisser-déposer dans la fenêtre) : **chaque sous-dossier devient un album**. Exemple : `Photos/` contenant `nature/`, `voitures/` et `famille/` donne trois albums « nature », « voitures » et « famille ». Sur Android, il choisit **un ou plusieurs albums de sa galerie**, et chacun devient un album OmniLibrary. C'est un **import ponctuel** : la synchronisation continue d'un dossier ou d'un album reste de la sauvegarde automatique, donc V2.
+
+Règles **[mon choix]** :
+- Un album par dossier qui contient **directement** des fichiers ; son nom est celui du dossier. Les albums sont plats en V1 : un sous-dossier imbriqué (`nature/forêt/`) donne un album séparé, nommé « nature / forêt ».
+- Les fichiers situés directement à la racine du dossier choisi forment un album du nom de ce dossier, **seulement s'il y en a** (dans l'exemple, pas d'album « Photos »).
+- **Aperçu avant l'envoi** : liste des albums à créer avec leur nombre de fichiers, case à cocher et nom modifiable. Si un album du même nom existe déjà (sans tenir compte de la casse), l'aperçu l'indique et les fichiers y sont **ajoutés**.
+- Un même fichier présent dans plusieurs sous-dossiers n'est stocké qu'une fois (doublon exact) mais figure dans chaque album concerné.
+- Les fichiers non pris en charge et les fichiers cachés ou système (`desktop.ini`, `Thumbs.db`, noms commençant par un point) sont ignorés ; le rapport final les compte.
+- **Idempotent** : le client calcule le SHA-256 de chaque fichier, demande au serveur lesquels il possède déjà (`POST /media/exists`), n'envoie que les nouveaux, puis rattache **tous** les fichiers à leur album. Refaire le même import, ou relancer un import interrompu, n'envoie donc rien de superflu : c'est aussi la **reprise après coupure**.
+- Les originaux sont envoyés tels quels, jamais recompressés. Le dossier ou l'album d'origine n'est **jamais modifié ni supprimé**.
+
+Windows : parcours récursif du dossier, sans suivre les liens symboliques (évite les boucles). Android : les albums de la galerie sont les dossiers du stockage multimédia du système, sans sous-dossiers. L'appli demande l'accès aux photos et vidéos (Android 13 et plus : images et vidéos séparément ; avant : accès au stockage). Si l'utilisateur n'accorde qu'un accès partiel (Android 14 et plus), seuls les éléments visibles sont importés et l'appli le dit clairement.
+
+Outils pressentis, à valider au jalon M11 : `photo_manager` (albums de la galerie), `file_picker` (sélecteur de dossier), `desktop_drop` (glisser-déposer de dossiers).
+
+En V1, l'import tourne **tant que l'appli est ouverte au premier plan** (écran maintenu allumé pendant l'import). Un service d'arrière-plan viendra en V2 avec la sauvegarde automatique.
+
 ## 7. Modèle de données (SQLite, mode WAL)
 
 Toutes les tables métier portent `user_id` dès la V1. Les IDs publics sont **aléatoires sur 128 bits** (hexadécimal).
 
-| Table | Colonnes principales |
-|---|---|
-| `users` | `id`, `name`, `password_hash` (argon2id), `is_admin`, `created_at` |
-| `sessions` | `id`, `user_id`, `token_hash` (SHA-256), `device_name`, `created_at`, `last_seen_at`, `expires_at`, `revoked_at` |
-| `sources` | `id`, `user_id`, `label`, `path`, `last_scan_at`, `allow_disk_delete` (faux par défaut) — dossiers externes |
-| `media` | `id`, `user_id`, `kind` (image/gif/video), `mime`, `origin` (managed/external), `source_id`, `rel_path`, `original_name`, `size_bytes`, `width`, `height`, `duration_ms`, `sha256`, `taken_at`, `sort_date`, `added_at`, `file_mtime`, `status` (pending/ready/failed/missing/excluded), `is_favorite`, `deleted_at` (corbeille), `duplicate_of` |
-| `tags` | `id`, `user_id`, `name`, `name_key` (minuscules, unique par utilisateur), `color` |
-| `media_tags` | `media_id`, `tag_id` (clé primaire composée) |
-| `albums` | `id`, `user_id`, `name`, `cover_media_id`, `created_at` |
-| `album_media` | `album_id`, `media_id`, `position`, `added_at` |
-| `jobs` | `id`, `type` (probe/thumbs/hash/scan), `media_id`, `state`, `attempts`, `error`, `created_at` |
-| `settings` | `key`, `value` (réglages serveur : rétention corbeille, taille max d'upload, mode TLS, etc.) |
+| Table         | Colonnes principales                                                                                                                                                                                                                                                                                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `users`       | `id`, `name`, `password_hash` (argon2id), `is_admin`, `created_at`                                                                                                                                                                                                                                                                               |
+| `sessions`    | `id`, `user_id`, `token_hash` (SHA-256), `device_name`, `created_at`, `last_seen_at`, `expires_at`, `revoked_at`                                                                                                                                                                                                                                 |
+| `sources`     | `id`, `user_id`, `label`, `path`, `last_scan_at`, `allow_disk_delete` (faux par défaut) — dossiers externes                                                                                                                                                                                                                                      |
+| `media`       | `id`, `user_id`, `kind` (image/gif/video), `mime`, `origin` (managed/external), `source_id`, `rel_path`, `original_name`, `size_bytes`, `width`, `height`, `duration_ms`, `sha256`, `taken_at`, `sort_date`, `added_at`, `file_mtime`, `status` (pending/ready/failed/missing/excluded), `is_favorite`, `deleted_at` (corbeille), `duplicate_of` |
+| `tags`        | `id`, `user_id`, `name`, `name_key` (minuscules, unique par utilisateur), `color`                                                                                                                                                                                                                                                                |
+| `media_tags`  | `media_id`, `tag_id` (clé primaire composée)                                                                                                                                                                                                                                                                                                     |
+| `albums`      | `id`, `user_id`, `name`, `cover_media_id`, `created_at`                                                                                                                                                                                                                                                                                          |
+| `album_media` | `album_id`, `media_id`, `position`, `added_at`                                                                                                                                                                                                                                                                                                   |
+| `jobs`        | `id`, `type` (probe/thumbs/hash/scan), `media_id`, `state`, `attempts`, `error`, `created_at`                                                                                                                                                                                                                                                    |
+| `settings`    | `key`, `value` (réglages serveur : rétention corbeille, taille max d'upload, mode TLS, etc.)                                                                                                                                                                                                                                                     |
 
 Le favori est une colonne de `media` en V1 (un seul compte) ; il deviendrait une table dédiée si la bibliothèque était partagée entre comptes.
 
@@ -192,12 +211,13 @@ Fichiers externes **[décidé]** : à la vidange de la corbeille, le fichier **r
 | `GET /api/v1/media` | Liste paginée par curseur. Filtres : `kind`, `tag`, `not_tag`, `any_tag`, `album`, `favorite`, `q`, `trash`, `duplicates`, `sort` (`taken`, `added`, `name`, `size`) |
 | `GET /api/v1/media/{id}` | Détails minimaux (nom, type, dimensions, taille, date) |
 | `GET /api/v1/media/{id}/thumb` · `/preview` · `/original` | Variantes ; `original` gère les requêtes **Range** (`http.ServeContent`) |
-| `POST /api/v1/media` | Upload en flux (multipart), hash calculé à la volée, `409` si doublon |
+| `POST /api/v1/media` | Upload en flux (multipart), hash calculé à la volée, `409` si doublon (avec l'ID existant). Champ optionnel `album_id` : le fichier est rattaché à l'album dans la même requête, doublon compris |
+| `POST /api/v1/media/exists` | Reçoit jusqu'à 1 000 SHA-256 et renvoie ceux déjà présents avec l'ID du média : sert à l'import en lot pour ne pas renvoyer l'existant |
 | `PATCH /api/v1/media/{id}` · `DELETE …` · `POST …/restore` | Favori, mise en corbeille, restauration |
 | `POST /api/v1/media/batch` | Actions en lot : tags, album, favori, corbeille |
 | `GET /api/v1/media/random` | Lot aléatoire déterministe (`seed`, `offset`, `count`, mêmes filtres) |
 | `GET/POST /tags` · `PATCH/DELETE /tags/{id}` | Gestion des tags |
-| `GET/POST /albums` · `PATCH/DELETE /albums/{id}` · `POST/DELETE /albums/{id}/media` | Albums |
+| `GET/POST /albums` · `PATCH/DELETE /albums/{id}` · `POST/DELETE /albums/{id}/media` | Albums (ajouter un média déjà présent dans l'album est sans effet) |
 | `DELETE /api/v1/trash` | Vider la corbeille |
 | `GET/POST/DELETE /sources` · `POST /sources/{id}/scan` | Dossiers externes (administrateur) |
 | `GET /api/v1/jobs/status` | Progression de l'indexation |
@@ -213,10 +233,10 @@ Un attaquant sur le réseau ou sur Internet cherche à lire ou voler des images,
 ### Deux modes d'accès, choisis dans l'assistant de première configuration
 Le serveur parle **toujours HTTPS**.
 
-| Mode | Usage | Certificat |
-|---|---|---|
-| **Privé** (réseau local, Tailscale, WireGuard) | Aucun port ouvert sur Internet | Certificat **auto-signé** généré au premier lancement ; l'appli demande de **confirmer son empreinte** (confiance à la première connexion) puis l'**épingle** |
-| **Internet** | Serveur joignable de partout | Nom de domaine + certificat **Let's Encrypt automatique** (`autocert`), ports 80/443 ouverts ; ou serveur placé derrière un proxy inverse (Caddy, nginx) que l'utilisateur gère |
+| Mode                                           | Usage                          | Certificat                                                                                                                                                                      |
+| ---------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Privé** (réseau local, Tailscale, WireGuard) | Aucun port ouvert sur Internet | Certificat **auto-signé** généré au premier lancement ; l'appli demande de **confirmer son empreinte** (confiance à la première connexion) puis l'**épingle**                   |
+| **Internet**                                   | Serveur joignable de partout   | Nom de domaine + certificat **Let's Encrypt automatique** (`autocert`), ports 80/443 ouverts ; ou serveur placé derrière un proxy inverse (Caddy, nginx) que l'utilisateur gère |
 
 L'assistant **guide** l'installation de Tailscale ou WireGuard (explications dans l'appli) ; il ne les installe pas lui-même **[mon choix]**.
 
@@ -236,6 +256,7 @@ Au premier démarrage, le serveur affiche dans sa console ou ses logs un **code 
 
 ### Chemins et fichiers
 - Le client ne fournit jamais de chemin : seulement des IDs. Les noms de fichiers gérés sont des IDs aléatoires.
+- Import en lot : le client n'envoie que le **nom du fichier** (sans chemin) et le **nom d'album** ; l'arborescence de son disque n'est jamais transmise. Le nom d'origine n'est gardé qu'en base.
 - Dossiers externes : chemin résolu, liens symboliques suivis puis re-vérifiés, tout ce qui sort de la racine est refusé.
 - Upload : taille maximale réglable (4 Go par défaut), type vérifié par les octets d'en-tête, écriture dans un dossier temporaire puis déplacement.
 
@@ -255,13 +276,13 @@ Jamais de jeton, mot de passe ni chemin complet dans les logs. Pas de télémét
 
 Budgets cibles (à mesurer, pas encore mesurés) :
 
-| Mesure | Cible |
-|---|---|
-| Première page de la grille côté serveur, 100 000 médias | < 50 ms |
-| Défilement de la grille | 60 images/s en mode profile, sur le Galaxy S26 **et** sur un émulateur Android bridé (pas de téléphone milieu de gamme sous la main) ; marge de sécurité gardée |
-| Ouverture de l'appli avec cache chaud | première grille < 2 s |
-| Diaporama à 1 s | aucune image blanche (préchargement) |
-| Import | débit mesuré et documenté ; reprise après redémarrage |
+| Mesure                                                  | Cible                                                                                                                                                           |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Première page de la grille côté serveur, 100 000 médias | < 50 ms                                                                                                                                                         |
+| Défilement de la grille                                 | 60 images/s en mode profile, sur le Galaxy S26 **et** sur un émulateur Android bridé (pas de téléphone milieu de gamme sous la main) ; marge de sécurité gardée |
+| Ouverture de l'appli avec cache chaud                   | première grille < 2 s                                                                                                                                           |
+| Diaporama à 1 s                                         | aucune image blanche (préchargement)                                                                                                                            |
+| Import                                                  | débit mesuré et documenté ; reprise après redémarrage ; import de 10 000 fichiers à mémoire constante                                                                                                           |
 
 Moyens :
 - **Pagination par curseur** (`added_at`, `id`), index couvrants, jamais d'`OFFSET` pour la bibliothèque.
@@ -269,6 +290,7 @@ Moyens :
 - Grille : cellules de taille fixe, `cacheWidth` à la taille réelle de la cellule, **cache d'images borné** (`imageCache.maximumSizeBytes`), placeholders neutres.
 - **File de chargement LIFO** dans le chargeur d'images : au défilement rapide, les cellules visibles passent en premier et les requêtes des cellules déjà sorties de l'écran sont abandonnées. Nombre de connexions par hôte borné.
 - **Pool de workers** pour les miniatures (autant que de cœurs moins un), reprise sur la table `jobs`.
+- **Import en lot** : fichiers lus et hachés **en flux**, jamais chargés entièrement en mémoire ; lecture et hachage **hors du fil d'interface** ; 3 envois en parallèle (réglable) ; lots de 1 000 empreintes par appel `exists`. Le coût est une double lecture de chaque fichier (hachage, puis envoi des seuls nouveaux), compensé par des relances quasi instantanées.
 - Vidéo : lecture directe de l'original avec requêtes Range, décodage matériel.
 - GIF : joués dans la visionneuse par le même lecteur que les vidéos (libmpv), pour éviter le décodage de toutes les images en mémoire par Flutter ; repli sur le widget `Image` de Flutter si le test au jalon M9 est mauvais.
 - Diaporama aléatoire : le serveur renvoie des **lots** de 30 à 50 IDs dans un ordre mélangé déterministe (graine + décalage ; pas de répétition dans un cycle, retour en arrière possible, réponse < 100 ms pour 100 000 médias). Le client précharge les 3 prochains **aperçus**.
@@ -279,7 +301,7 @@ Moyens :
 ### Principes « épuré, qui ne fait pas IA »
 - Les **images d'abord** : peu d'éléments d'interface, aucune décoration gratuite.
 - Le thème est défini par **3 couleurs de base** (fond, texte, accent) ; toutes les autres teintes (surfaces, lignes, survols) en sont **calculées à un seul endroit** (`app/lib/core/theme`). La V1 propose deux variantes sobres, **clair** et **sombre**, plus « suivre le système » ; les valeurs exactes sont fixées avec l'utilisateur au jalon M7. En V2, l'utilisateur pourra modifier ces 3 couleurs ou choisir des variantes plus exotiques sans toucher au reste du code.
-- Identité : logo en monogramme typographique **« OL »**, utilisé aussi comme icône d'appli ; icône provisoire dès M0, version soignée à M14.
+- Identité : logo en monogramme typographique **« OL »**, utilisé aussi comme icône d'appli ; icône provisoire dès M0, version soignée à M15.
 - Une seule famille de caractères, échelle typographique serrée.
 - Surfaces plates, **lignes fines de 1 px** plutôt que des ombres ; coins peu arrondis (4 à 8 px), pas de formes en pilule partout.
 - Une seule famille d'icônes, au trait ; **jamais d'emoji comme icône**, pas d'illustrations décoratives.
@@ -295,8 +317,9 @@ Moyens :
 - **Diaporama** : voir ci-dessous.
 - **Tags** : liste, création, couleur, renommage, suppression, filtrage ET / OU / SAUF.
 - **Albums**, **Favoris**, **Corbeille**, **Doublons**.
+- **Import** : bouton « Importer ». Windows : choisir un dossier ou le glisser dans la fenêtre. Android : choisir un ou plusieurs albums de la galerie. Trois étapes : **aperçu** (albums à créer, cases à cocher, noms modifiables), **progression** (envoyés, déjà présents, ignorés, en erreur ; pause, annulation, nouvel essai des erreurs), **rapport** final.
 - **Réglages** : thème, langue (français / anglais), serveur, appareils connectés, dossiers externes, rétention de la corbeille.
-- Navigation : barre latérale sur Windows ; barre du bas sur Android. Windows : raccourcis clavier (flèches, espace, Échap, F11) et glisser-déposer pour envoyer des fichiers.
+- Navigation : barre latérale sur Windows ; barre du bas sur Android. Windows : raccourcis clavier (flèches, espace, Échap, F11) et glisser-déposer de fichiers ou de dossiers pour les importer.
 
 ### Diaporama aléatoire
 - **Source** : toute la bibliothèque, un ou plusieurs tags, un album, les favoris.
@@ -324,31 +347,32 @@ La configuration de démarrage (port, mode TLS, domaine) est modifiable depuis l
 - **Release** : sur tag `v*`, GitHub Actions compile les binaires serveur (CGO désactivé), publie l'image Docker, l'installeur Windows et les APK, joint les sommes SHA-256.
 
 ### Licences tierces
-Le projet est en MIT. ffmpeg et libmpv sont sous LGPL ou GPL **selon la construction**. Règles : utiliser des constructions **LGPL** (sans x264/x265, inutiles pour le décodage et l'encodage WebP/JPEG), les distribuer comme programmes séparés, tenir un fichier `THIRD_PARTY.md` avec avis et liens vers les sources. **À vérifier** pour les constructions exactes livrées (ffmpeg, libmpv fourni par `media_kit_libs_*`) au jalon M12.
+Le projet est en MIT. ffmpeg et libmpv sont sous LGPL ou GPL **selon la construction**. Règles : utiliser des constructions **LGPL** (sans x264/x265, inutiles pour le décodage et l'encodage WebP/JPEG), les distribuer comme programmes séparés, tenir un fichier `THIRD_PARTY.md` avec avis et liens vers les sources. **À vérifier** pour les constructions exactes livrées (ffmpeg, libmpv fourni par `media_kit_libs_*`) au jalon M13.
 
 ## 13. Roadmap par jalons
 
 Chaque jalon = une branche, une PR. Un jalon est terminé quand sa condition est vérifiée et cochée.
 
-| # | Branche | Objectif et livrables | Terminé quand |
-|---|---|---|---|
-| ☐ M0 | `chore/m0-bootstrap` | LICENSE MIT, `.gitignore` (le dépôt git local existe déjà, branche `main`), `server/` (module Go), `app/` (Flutter Windows + Android), CI (go vet/test, flutter analyze/test), README minimal, icône provisoire « OL », commandes réelles ajoutées à `CLAUDE.md` | CI verte sur le squelette ; `/healthz` répond ; l'appli s'ouvre sur Windows et sur émulateur Android |
-| ☐ M1 | `feat/m1-server-core` | Configuration (options, variables d'environnement, fichier), SQLite WAL, migrations embarquées, routeur `net/http`, logs `slog`, arrêt propre, `/api/v1/info` | Tests verts ; base créée au premier lancement ; migrations rejouables sans erreur |
-| ☐ M2 | `feat/m2-server-auth` | Code de première configuration, argon2id, connexion, sessions par appareil, middleware « refus par défaut », limitation des tentatives | Tests : force brute bloquée, jeton haché en base, média sans jeton → 401, `/setup` inutilisable après usage |
-| ☐ M3 | `feat/m3-server-tls` | Certificat auto-signé et empreinte, `autocert` (domaine), HTTPS partout | Connexion HTTPS en mode privé et en mode domaine ; empreinte exposée par `/info` |
-| ☐ M4 | `feat/m4-server-ingest` | Upload en flux, détection par octets d'en-tête, SHA-256, doublons (`409`), stockage géré, dossiers externes + scan, table `jobs`, pool de workers | Import de 1 000 fichiers de test ; reprise après arrêt brutal ; doublon refusé ou signalé ; chemin `..` refusé |
-| ☐ M5 | `feat/m5-server-thumbnails` | Interface `Thumbnailer` + implémentation ffmpeg, `thumb`/`preview`, image de vidéo, GIF statique, métadonnées via ffprobe (dont la date de prise de vue : EXIF des images, `creation_time` des vidéos), délais et limites, endpoints avec ETag, cache et Range | Jeu de fichiers (jpg, png, webp, gif, avif, heic, mp4, mkv) ; fichiers corrompus sans plantage ; débit de miniatures mesuré et noté dans ce document ; décision AVIF/HEIC et outil de lecture de la date de prise de vue consignés |
-| ☐ M6 | `feat/m6-server-library-api` | Liste par curseur + filtres + tris (prise de vue, ajout, nom, taille), tags, albums, favoris, corbeille (purge planifiée ; fichiers externes : simple exclusion de la bibliothèque, effacement du disque seulement si l'option de la source est active), actions en lot, `random`, doublons | Jeu de 100 000 lignes : première page < 50 ms (plan de requête vérifié) ; tests des filtres ET/OU/SAUF |
-| ☐ M7 | `feat/m7-app-connection` | Thème clair/sombre défini par 3 couleurs de base, navigation, écran de premier lancement (« Héberger ici » / « Me connecter à un serveur »), traductions FR/EN, ajout de serveur (adresse → `/info` → empreinte → connexion), client HTTP épinglé, stockage sécurisé, liste des appareils, assistant de première configuration | Connexion réussie à un serveur auto-signé et à un serveur à certificat public, sur Windows et Android ; empreinte erronée refusée |
-| ☐ M8 | `feat/m8-app-grid` | Grille paginée, `ImageProvider` authentifié + cache disque + file LIFO, sélection, recherche/filtres/tri, upload (sélecteur + glisser-déposer), progression d'indexation | Défilement fluide sur 100 000 médias de test (Flutter DevTools, mode profile) sur le Galaxy S26 et sur un émulateur bridé, mémoire bornée |
-| ☐ M9 | `feat/m9-app-viewer` | Visionneuse (swipe, zoom, aperçu puis original), lecture vidéo et GIF avec **spike d'authentification** (en-têtes + CA épinglée, ou mini proxy local), seek par Range | Vidéo lue, avec seek, via TLS épinglé sur Windows et Android ; test montrant qu'un certificat non épinglé est refusé |
-| ☐ M10 | `feat/m10-app-organize` | Tags (création, couleur, assignation, lot, filtres ET/OU/SAUF), albums, favoris, corbeille, écran Doublons | Parcours complets testés ; actions en lot sur 500 médias sans blocage |
-| ☐ M11 | `feat/m11-app-slideshow` | Diaporama aléatoire, swipe manuel, **pause/reprise** (appui ou Espace), réglages (intervalle, source, comportement vidéo), préchargement | Intervalle de 1 s sans image blanche (Galaxy S26 et émulateur bridé) ; la pause fige bien image et minuteur ; pas de répétition dans un cycle |
-| ☐ M12 | `feat/m12-install-modes` | Dockerfile + compose, archives binaires avec ffmpeg, serveur embarqué Windows optionnel (écran « Serveur local »), `THIRD_PARTY.md`, docs d'installation par mode | Chaque mode installé **de zéro** sur une machine propre jusqu'à une bibliothèque fonctionnelle ; licences vérifiées |
-| ☐ M13 | `fix/m13-hardening` | Passe sécurité (liste de contrôle section 9), corpus de fichiers malformés, audit des dépendances, passe performance sur 100 000 médias, budgets de la section 10 mesurés | Tous les budgets mesurés et notés ; aucune faille connue ouverte ; protections testées |
-| ☐ M14 | `chore/m14-release-v1` | Workflow de release GitHub Actions, installeur Inno Setup, APK signés, image Docker publiée, README FR/EN, tag `v1.0.0` | Release téléchargeable et installable par quelqu'un d'autre en suivant uniquement le README |
+| #     | Branche                      | Objectif et livrables                                                                                                                                                                                                                                                                                                          | Terminé quand                                                                                                                                                                                                                      |
+| ----- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ☐ M0  | `chore/m0-bootstrap`         | LICENSE MIT, `.gitignore` (le dépôt git local existe déjà, branche `main`), `server/` (module Go), `app/` (Flutter Windows + Android), CI (go vet/test, flutter analyze/test), README minimal, icône provisoire « OL », commandes réelles ajoutées à `CLAUDE.md`                                                               | CI verte sur le squelette ; `/healthz` répond ; l'appli s'ouvre sur Windows et sur émulateur Android                                                                                                                               |
+| ☐ M1  | `feat/m1-server-core`        | Configuration (options, variables d'environnement, fichier), SQLite WAL, migrations embarquées, routeur `net/http`, logs `slog`, arrêt propre, `/api/v1/info`                                                                                                                                                                  | Tests verts ; base créée au premier lancement ; migrations rejouables sans erreur                                                                                                                                                  |
+| ☐ M2  | `feat/m2-server-auth`        | Code de première configuration, argon2id, connexion, sessions par appareil, middleware « refus par défaut », limitation des tentatives                                                                                                                                                                                         | Tests : force brute bloquée, jeton haché en base, média sans jeton → 401, `/setup` inutilisable après usage                                                                                                                        |
+| ☐ M3  | `feat/m3-server-tls`         | Certificat auto-signé et empreinte, `autocert` (domaine), HTTPS partout                                                                                                                                                                                                                                                        | Connexion HTTPS en mode privé et en mode domaine ; empreinte exposée par `/info`                                                                                                                                                   |
+| ☐ M4  | `feat/m4-server-ingest`      | Upload en flux, détection par octets d'en-tête, SHA-256, doublons (`409`), stockage géré, `POST /media/exists`, dossiers externes + scan, table `jobs`, pool de workers                                                                                                                                                                              | Import de 1 000 fichiers de test ; reprise après arrêt brutal ; doublon refusé ou signalé ; chemin `..` refusé                                                                                                                     |
+| ☐ M5  | `feat/m5-server-thumbnails`  | Interface `Thumbnailer` + implémentation ffmpeg, `thumb`/`preview`, image de vidéo, GIF statique, métadonnées via ffprobe (dont la date de prise de vue : EXIF des images, `creation_time` des vidéos), délais et limites, endpoints avec ETag, cache et Range                                                                 | Jeu de fichiers (jpg, png, webp, gif, avif, heic, mp4, mkv) ; fichiers corrompus sans plantage ; débit de miniatures mesuré et noté dans ce document ; décision AVIF/HEIC et outil de lecture de la date de prise de vue consignés |
+| ☐ M6  | `feat/m6-server-library-api` | Liste par curseur + filtres + tris (prise de vue, ajout, nom, taille), tags, albums, favoris, corbeille (purge planifiée ; fichiers externes : simple exclusion de la bibliothèque, effacement du disque seulement si l'option de la source est active), actions en lot, ajout idempotent à un album, `album_id` à l'upload (rattachement dans la même requête, doublon compris), `random`, doublons                                    | Jeu de 100 000 lignes : première page < 50 ms (plan de requête vérifié) ; tests des filtres ET/OU/SAUF ; upload avec `album_id` rattaché même pour un doublon                                                                                                                             |
+| ☐ M7  | `feat/m7-app-connection`     | Thème clair/sombre défini par 3 couleurs de base, navigation, écran de premier lancement (« Héberger ici » / « Me connecter à un serveur »), traductions FR/EN, ajout de serveur (adresse → `/info` → empreinte → connexion), client HTTP épinglé, stockage sécurisé, liste des appareils, assistant de première configuration | Connexion réussie à un serveur auto-signé et à un serveur à certificat public, sur Windows et Android ; empreinte erronée refusée                                                                                                  |
+| ☐ M8  | `feat/m8-app-grid`           | Grille paginée, `ImageProvider` authentifié + cache disque + file LIFO, sélection, recherche/filtres/tri, upload de fichiers (sélecteur + glisser-déposer), progression d'indexation                                                                                                                                                       | Défilement fluide sur 100 000 médias de test (Flutter DevTools, mode profile) sur le Galaxy S26 et sur un émulateur bridé, mémoire bornée                                                                                          |
+| ☐ M9  | `feat/m9-app-viewer`         | Visionneuse (swipe, zoom, aperçu puis original), lecture vidéo et GIF avec **spike d'authentification** (en-têtes + CA épinglée, ou mini proxy local), seek par Range                                                                                                                                                          | Vidéo lue, avec seek, via TLS épinglé sur Windows et Android ; test montrant qu'un certificat non épinglé est refusé                                                                                                               |
+| ☐ M10 | `feat/m10-app-organize`      | Tags (création, couleur, assignation, lot, filtres ET/OU/SAUF), albums, favoris, corbeille, écran Doublons                                                                                                                                                                                                                     | Parcours complets testés ; actions en lot sur 500 médias sans blocage                                                                                                                                                              |
+| ☐ M11 | `feat/m11-app-import` | Import en lot : choix d'un dossier (Windows : sélecteur + glisser-déposer) ou d'albums de la galerie (Android, permissions comprises), analyse et aperçu (albums à créer, cases à cocher, noms modifiables), hachage et envoi en flux (3 en parallèle), pause/annulation/reprise, rapport final | Import de 10 000 fichiers répartis en 3 sous-dossiers = 3 albums corrects, mémoire constante ; refaire le même import n'envoie aucun fichier ; coupure réseau puis relance = même résultat ; dossier d'origine intact ; essai réussi sur le Galaxy S26 avec un vrai album de galerie |
+| ☐ M12 | `feat/m12-app-slideshow`     | Diaporama aléatoire, swipe manuel, **pause/reprise** (appui ou Espace), réglages (intervalle, source, comportement vidéo), préchargement                                                                                                                                                                                       | Intervalle de 1 s sans image blanche (Galaxy S26 et émulateur bridé) ; la pause fige bien image et minuteur ; pas de répétition dans un cycle                                                                                      |
+| ☐ M13 | `feat/m13-install-modes`     | Dockerfile + compose, archives binaires avec ffmpeg, serveur embarqué Windows optionnel (écran « Serveur local »), `THIRD_PARTY.md`, docs d'installation par mode                                                                                                                                                              | Chaque mode installé **de zéro** sur une machine propre jusqu'à une bibliothèque fonctionnelle ; licences vérifiées                                                                                                                |
+| ☐ M14 | `fix/m14-hardening`          | Passe sécurité (liste de contrôle section 9), corpus de fichiers malformés, audit des dépendances, passe performance sur 100 000 médias, budgets de la section 10 mesurés                                                                                                                                                      | Tous les budgets mesurés et notés ; aucune faille connue ouverte ; protections testées                                                                                                                                             |
+| ☐ M15 | `chore/m15-release-v1`       | Workflow de release GitHub Actions, installeur Inno Setup, APK signés, image Docker publiée, README FR/EN, tag `v1.0.0`                                                                                                                                                                                                        | Release téléchargeable et installable par quelqu'un d'autre en suivant uniquement le README                                                                                                                                        |
 
-Ordre : M2 et M3 précèdent l'appli, car elle se connecte à un serveur déjà sécurisé ; M6 précède M8 pour que la grille travaille sur la vraie API.
+Ordre : M2 et M3 précèdent l'appli, car elle se connecte à un serveur déjà sécurisé ; M6 précède M8 pour que la grille travaille sur la vraie API ; M11 (import en lot) suit M10, car il crée des albums.
 
 ## 14. Qualité et conventions
 
@@ -356,7 +380,7 @@ Ordre : M2 et M3 précèdent l'appli, car elle se connecte à un serveur déjà 
 - **Appareils de test** : Samsung Galaxy S26 et PC Windows 10 ; un émulateur Android bridé valide les budgets sur un matériel moins puissant.
 - **CI** : à chaque PR : `gofmt`, `go vet`, `go test`, `flutter analyze`, `flutter test`.
 - **Style** : voir `CLAUDE.md` (simplicité, anglais dans le code, Conventional Commits, une branche par jalon).
-- **Dépendances** : peu nombreuses, chacune justifiée dans la PR ; audit à M13.
+- **Dépendances** : peu nombreuses, chacune justifiée dans la PR ; audit à M14.
 
 ## 15. Choix de l'assistant, acceptés par défaut
 
@@ -373,6 +397,8 @@ Les réponses de l'utilisateur du 2026-11-29 ont tranché toutes les questions d
 9. Zoomer pendant le diaporama met en pause ; à la reprise, l'intervalle complet repart.
 10. Mot de passe oublié : `omnilibrary-server reset-password`. Corbeille : 30 jours. Upload maximal : 4 Go. Intervalle minimal du diaporama : 1 s. Langue de l'interface : celle du système, modifiable.
 11. Pas de téléphone milieu de gamme disponible : budgets de performance vérifiés sur le Galaxy S26 et un émulateur bridé, avec marge.
+12. Import en lot : albums plats (sous-dossier imbriqué = album « parent / enfant »), album de la racine seulement si elle contient des fichiers, fusion avec un album existant de même nom proposée dans l'aperçu (section 6).
+13. Android : l'import tourne au premier plan seulement en V1 ; le service d'arrière-plan arrive en V2 avec la sauvegarde automatique.
 
 ## 16. Questions ouvertes
 
@@ -380,4 +406,4 @@ Aucune à ce jour.
 
 ## 17. Pistes V2
 
-Sauvegarde automatique de la galerie du téléphone · liens de partage temporaires · panneau EXIF et carte · cache hors-ligne Android · thèmes personnalisables (3 couleurs de base modifiables, variantes plus exotiques) · verrouillage de l'appli (code, biométrie) · plusieurs serveurs enregistrés · doublons visuels · vue « Dossiers » · multi-utilisateurs · serveur embarqué en arrière-plan · QR code de couplage · BlurHash pour les placeholders de la grille · client iOS/macOS/Linux grâce à Flutter · conversion des GIF lourds en vidéo.
+Sauvegarde automatique de la galerie du téléphone, avec synchronisation continue d'un album ou d'un dossier · liens de partage temporaires · panneau EXIF et carte · cache hors-ligne Android · thèmes personnalisables (3 couleurs de base modifiables, variantes plus exotiques) · verrouillage de l'appli (code, biométrie) · plusieurs serveurs enregistrés · doublons visuels · vue « Dossiers » · multi-utilisateurs · serveur embarqué en arrière-plan · QR code de couplage · BlurHash pour les placeholders de la grille · client iOS/macOS/Linux grâce à Flutter · conversion des GIF lourds en vidéo · option par dossier externe du serveur pour créer des albums à partir de ses sous-dossiers.

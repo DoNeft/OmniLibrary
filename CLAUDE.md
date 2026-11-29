@@ -2,7 +2,7 @@
 
 Stockage d'images, GIF et vidéos auto-hébergé. Un **serveur** qui stocke, une **appli** (Windows `.exe`, Android `.apk`) qui consulte. Open source, licence MIT.
 
-**Source de vérité : [`docs/CONCEPTION.md`](docs/CONCEPTION.md)** (décisions, architecture, sécurité, roadmap par jalons M0 → M14). Lis la section du jalon en cours avant de coder. Si le code et le document divergent, signale-le et propose de mettre le document à jour : ne tranche pas en silence.
+**Source de vérité : [`docs/CONCEPTION.md`](docs/CONCEPTION.md)** (décisions, architecture, sécurité, roadmap par jalons M0 → M15). Lis la section du jalon en cours avant de coder. Si le code et le document divergent, signale-le et propose de mettre le document à jour : ne tranche pas en silence.
 
 ## Stack
 
