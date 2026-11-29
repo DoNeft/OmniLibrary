@@ -1,6 +1,7 @@
 package media
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -127,14 +128,58 @@ func (l *Library) Sources(userID string) ([]Source, error) {
 // DeleteSource makes the library forget a folder and what was indexed from it.
 // The files stay where they are.
 func (l *Library) DeleteSource(userID, id string) error {
-	res, err := l.db.Exec(`DELETE FROM sources WHERE id = ? AND user_id = ?`, id, userID)
+	tx, err := l.db.Begin()
+	if err != nil {
+		return fmt.Errorf("delete source: %w", err)
+	}
+	defer tx.Rollback()
+
+	// The duplicates of the source go first: nothing points at them. Then each
+	// original that has duplicates elsewhere hands its role over. Both steps
+	// matter because the cascade below would otherwise null duplicate_of on
+	// all the copies of an original, which the unique index forbids. This
+	// first statement is a write, see handOver.
+	_, err = tx.Exec(`DELETE FROM media WHERE source_id = ? AND user_id = ? AND duplicate_of IS NOT NULL`, id, userID)
+	if err != nil {
+		return fmt.Errorf("delete duplicates of the source: %w", err)
+	}
+	originals, err := originalsWithDuplicates(tx, id, userID)
+	if err != nil {
+		return err
+	}
+	for _, original := range originals {
+		if err := handOver(tx, original); err != nil {
+			return err
+		}
+	}
+
+	res, err := tx.Exec(`DELETE FROM sources WHERE id = ? AND user_id = ?`, id, userID)
 	if err != nil {
 		return fmt.Errorf("delete source: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit()
+}
+
+// originalsWithDuplicates lists the media of a source that other media point at.
+func originalsWithDuplicates(tx *sql.Tx, sourceID, userID string) ([]string, error) {
+	rows, err := tx.Query(`SELECT id FROM media WHERE source_id = ? AND user_id = ?
+		AND EXISTS (SELECT 1 FROM media d WHERE d.duplicate_of = media.id)`, sourceID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list originals of the source: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("read original: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // ScanSource queues a new scan of a folder.
