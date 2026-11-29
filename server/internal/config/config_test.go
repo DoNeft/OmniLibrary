@@ -31,29 +31,39 @@ func TestLoadPrecedence(t *testing.T) {
 	}{
 		{
 			name: "defaults",
-			want: Config{Addr: "127.0.0.1:8080", DataDir: "data", LogLevel: slog.LevelInfo},
+			want: Config{Addr: "127.0.0.1:8080", DataDir: "data", LogLevel: slog.LevelInfo, TLS: TLSPrivate},
+		},
+		{
+			name: "domain mode listens on the HTTPS port by default",
+			args: []string{"-tls", "domain", "-domain", "photos.example.org"},
+			want: Config{Addr: ":443", DataDir: "data", LogLevel: slog.LevelInfo, TLS: TLSDomain, Domain: "photos.example.org"},
+		},
+		{
+			name: "domain mode keeps an address set on purpose",
+			env:  map[string]string{"OMNILIBRARY_TLS": "domain", "OMNILIBRARY_DOMAIN": "photos.example.org", "OMNILIBRARY_ADDR": ":8443"},
+			want: Config{Addr: ":8443", DataDir: "data", LogLevel: slog.LevelInfo, TLS: TLSDomain, Domain: "photos.example.org"},
 		},
 		{
 			name: "file over defaults",
 			args: []string{"-config", file},
-			want: Config{Addr: "file:1", DataDir: "file-data", LogLevel: slog.LevelWarn},
+			want: Config{Addr: "file:1", DataDir: "file-data", LogLevel: slog.LevelWarn, TLS: TLSPrivate},
 		},
 		{
 			name: "env over file",
 			args: []string{"-config", file},
 			env:  map[string]string{"OMNILIBRARY_ADDR": "env:2", "OMNILIBRARY_LOG_LEVEL": "debug"},
-			want: Config{Addr: "env:2", DataDir: "file-data", LogLevel: slog.LevelDebug},
+			want: Config{Addr: "env:2", DataDir: "file-data", LogLevel: slog.LevelDebug, TLS: TLSPrivate},
 		},
 		{
 			name: "flags over env",
 			args: []string{"-addr", "flag:3", "-data", "flag-data"},
 			env:  map[string]string{"OMNILIBRARY_ADDR": "env:2", "OMNILIBRARY_DATA": "env-data"},
-			want: Config{Addr: "flag:3", DataDir: "flag-data", LogLevel: slog.LevelInfo},
+			want: Config{Addr: "flag:3", DataDir: "flag-data", LogLevel: slog.LevelInfo, TLS: TLSPrivate},
 		},
 		{
 			name: "file path from env",
 			env:  map[string]string{"OMNILIBRARY_CONFIG": file},
-			want: Config{Addr: "file:1", DataDir: "file-data", LogLevel: slog.LevelWarn},
+			want: Config{Addr: "file:1", DataDir: "file-data", LogLevel: slog.LevelWarn, TLS: TLSPrivate},
 		},
 	}
 	for _, tt := range tests {
@@ -78,6 +88,11 @@ func TestLoadErrors(t *testing.T) {
 		{"missing file", []string{"-config", filepath.Join(t.TempDir(), "absent.json")}},
 		{"unknown key in file", []string{"-config", writeConfigFile(t, `{"adr":"typo"}`)}},
 		{"invalid json", []string{"-config", writeConfigFile(t, `{`)}},
+		{"unknown tls mode", []string{"-tls", "http"}},
+		{"domain mode without a domain", []string{"-tls", "domain"}},
+		{"domain with a port", []string{"-tls", "domain", "-domain", "photos.example.org:443"}},
+		{"domain with a scheme", []string{"-tls", "domain", "-domain", "https://photos.example.org"}},
+		{"domain without domain mode", []string{"-domain", "photos.example.org"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

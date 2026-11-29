@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/DoNeft/OmniLibrary/server/internal/config"
 	"github.com/DoNeft/OmniLibrary/server/internal/httpapi"
 	"github.com/DoNeft/OmniLibrary/server/internal/store"
+	"github.com/DoNeft/OmniLibrary/server/internal/tlsconf"
 )
 
 // version is set at build time: go build -ldflags "-X main.version=1.2.3".
@@ -44,7 +47,9 @@ func main() {
 	}
 }
 
-// run serves until ctx is cancelled. Plain HTTP for now: TLS arrives with M3.
+// run serves over HTTPS until ctx is cancelled. There is no plain-HTTP API:
+// the only thing ever answered over HTTP is the Let's Encrypt challenge, in
+// domain mode.
 func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	db, err := store.Open(cfg.DataDir)
 	if err != nil {
@@ -57,15 +62,59 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 
+	tlsCfg, fingerprint, challenge, err := setupTLS(cfg)
+	if err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	log.Info("listening", "addr", ln.Addr().String(), "version", version)
+	var challengeLn net.Listener
+	if challenge != nil {
+		if challengeLn, err = net.Listen("tcp", ":80"); err != nil {
+			ln.Close()
+			return fmt.Errorf("listen for the certificate challenge: %w", err)
+		}
+	}
+	log.Info("listening", "addr", ln.Addr().String(), "version", version, "tls", cfg.TLS)
 	announceSetupCode(os.Stderr, accounts.SetupCode())
+	announceFingerprint(os.Stderr, fingerprint)
 
-	handler := httpapi.NewHandler(httpapi.Info{Name: "OmniLibrary", Version: version}, accounts, log)
-	return serve(ctx, ln, httpapi.Logging(log, handler))
+	info := httpapi.Info{Name: "OmniLibrary", Version: version, Fingerprint: fingerprint}
+	handler := httpapi.Logging(log, httpapi.NewHandler(info, accounts, log))
+	if challenge == nil {
+		return serve(ctx, ln, tlsCfg, handler)
+	}
+
+	// If one server fails, stop the other so that run does not hang on it.
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	errs := make(chan error, 2)
+	go func() { errs <- serve(ctx, ln, tlsCfg, handler); stop() }()
+	go func() { errs <- serve(ctx, challengeLn, nil, challenge); stop() }()
+	return errors.Join(<-errs, <-errs)
+}
+
+// setupTLS returns the TLS configuration for the chosen mode. In private mode
+// it also returns the fingerprint of the self-signed key; in domain mode, the
+// handler to serve on port 80 for the certificate challenge.
+func setupTLS(cfg config.Config) (tlsCfg *tls.Config, fingerprint string, challenge http.Handler, err error) {
+	if cfg.TLS == config.TLSDomain {
+		tlsCfg, challenge = tlsconf.Domain(cfg.Domain, filepath.Join(cfg.DataDir, "autocert"))
+		return tlsCfg, "", challenge, nil
+	}
+	tlsCfg, fingerprint, err = tlsconf.SelfSigned(filepath.Join(cfg.DataDir, "tls"))
+	return tlsCfg, fingerprint, nil, err
+}
+
+// announceFingerprint shows the owner what to compare with the app on the
+// first connection. Like the setup code it bypasses the logger, so that
+// -log-level error cannot hide it; unlike the code it is public, not secret.
+func announceFingerprint(w io.Writer, fingerprint string) {
+	if fingerprint != "" {
+		fmt.Fprintf(w, "certificate fingerprint (SHA-256 of the public key), to confirm in the app on first connection: %s\n", fingerprint)
+	}
 }
 
 // announceSetupCode shows the owner the one-time code, the one secret the
@@ -79,11 +128,18 @@ func announceSetupCode(w io.Writer, code string) {
 }
 
 // serve answers on ln until ctx is cancelled, then lets requests in flight
-// finish. A failure of the listener itself is returned at once.
-func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+// finish. A failure of the listener itself is returned at once. A nil tlsCfg
+// means plain HTTP.
+func serve(ctx context.Context, ln net.Listener, tlsCfg *tls.Config, handler http.Handler) error {
+	srv := &http.Server{Handler: handler, TLSConfig: tlsCfg, ReadHeaderTimeout: 10 * time.Second}
 	failed := make(chan error, 1)
-	go func() { failed <- srv.Serve(ln) }()
+	go func() {
+		if tlsCfg == nil {
+			failed <- srv.Serve(ln)
+		} else {
+			failed <- srv.ServeTLS(ln, "", "") // the certificate comes from tlsCfg
+		}
+	}()
 
 	select {
 	case err := <-failed:

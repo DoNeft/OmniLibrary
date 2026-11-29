@@ -18,6 +18,11 @@ var testInfo = Info{Name: "OmniLibrary", Version: "test"}
 // newTestHandler serves a fresh database: no account yet, setup required.
 func newTestHandler(t *testing.T) (http.Handler, *auth.Service) {
 	t.Helper()
+	return newTestHandlerFor(t, testInfo)
+}
+
+func newTestHandlerFor(t *testing.T, info Info) (http.Handler, *auth.Service) {
+	t.Helper()
 	db, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +33,7 @@ func newTestHandler(t *testing.T) (http.Handler, *auth.Service) {
 		t.Fatal(err)
 	}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return NewHandler(testInfo, svc, quiet), svc
+	return NewHandler(info, svc, quiet), svc
 }
 
 func TestHealthz(t *testing.T) {
@@ -78,6 +83,18 @@ func TestInfo(t *testing.T) {
 		t.Errorf("content type = %q", ct)
 	}
 	want := `{"name":"OmniLibrary","version":"test","setup_required":true}`
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+}
+
+func TestInfoExposesTheCertificateFingerprintWhenThereIsOne(t *testing.T) {
+	info := Info{Name: "OmniLibrary", Version: "test", Fingerprint: "AB:CD"}
+	rec := httptest.NewRecorder()
+	h, _ := newTestHandlerFor(t, info)
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/info", nil))
+
+	want := `{"name":"OmniLibrary","version":"test","cert_fingerprint":"AB:CD","setup_required":true}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Errorf("body = %s, want %s", got, want)
 	}

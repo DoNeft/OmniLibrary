@@ -13,6 +13,10 @@ import (
 type Info struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// Fingerprint of the public key of the self-signed certificate, which the
+	// app asks the user to confirm and then pins. Empty with a public
+	// certificate: the system's own validation applies there.
+	Fingerprint string `json:"cert_fingerprint,omitempty"`
 }
 
 type api struct {
