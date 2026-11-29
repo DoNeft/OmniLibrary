@@ -19,10 +19,15 @@ const scanBatch = 500 // rows written per transaction
 
 // Handlers are the jobs this package runs, for the job queue.
 func (l *Library) Handlers() map[string]jobs.Handler {
-	return map[string]jobs.Handler{
+	h := map[string]jobs.Handler{
 		"scan": func(ctx context.Context, j jobs.Job) error { return l.scan(ctx, j.SourceID) },
 		"hash": func(ctx context.Context, j jobs.Job) error { return l.hash(ctx, j.MediaID) },
 	}
+	if l.thumbs != nil { // without ffmpeg these jobs wait in the queue
+		h["probe"] = func(ctx context.Context, j jobs.Job) error { return l.probe(ctx, j.MediaID) }
+		h["thumbs"] = func(ctx context.Context, j jobs.Job) error { return l.renderThumbs(ctx, j.MediaID) }
+	}
+	return h
 }
 
 type knownFile struct {
@@ -233,7 +238,7 @@ func (l *Library) record(userID, sourceID string, batch []change) error {
 				c.id, userID, c.typ.Kind, c.typ.Mime, sourceID, c.rel, c.name, c.size, c.mtime, now, c.mtime)
 		} else {
 			_, err = tx.Exec(`UPDATE media SET kind = ?, mime = ?, size_bytes = ?, file_mtime = ?, sort_date = ?, taken_at = NULL,
-				sha256 = NULL, duplicate_of = NULL, status = 'pending' WHERE id = ?`,
+				sha256 = NULL, duplicate_of = NULL, thumbs_at = NULL, status = 'pending' WHERE id = ?`,
 				c.typ.Kind, c.typ.Mime, c.size, c.mtime, c.mtime, c.id)
 		}
 		if err == nil {

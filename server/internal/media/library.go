@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/DoNeft/OmniLibrary/server/internal/jobs"
 )
 
 const (
@@ -39,6 +41,7 @@ type Library struct {
 	log       *slog.Logger
 	dataDir   string
 	maxUpload int64
+	thumbs    Thumbnailer // nil without ffmpeg
 }
 
 // Media is what the app is told about a stored file.
@@ -50,11 +53,20 @@ type Media struct {
 	SizeBytes    int64
 	SHA256       string
 	Status       string
+	// Known once the media has been probed; zero before.
+	Width, Height int
+	DurationMS    int64
+	SortDate      time.Time
+	// ThumbVersion is when the previews were made (Unix seconds), zero while
+	// there are none. The app puts it in their URL, so that a new version is
+	// fetched and the old one can be cached for ever.
+	ThumbVersion int64
 }
 
 // New prepares the folders of the library. Temporary files left by an
-// interrupted upload are removed: nothing else is writing to them.
-func New(db *sql.DB, dataDir string, log *slog.Logger) (*Library, error) {
+// interrupted upload are removed: nothing else is writing to them. Without a
+// thumbnailer, media wait for their previews until the server runs with one.
+func New(db *sql.DB, dataDir string, log *slog.Logger, t Thumbnailer) (*Library, error) {
 	tmp := filepath.Join(dataDir, "tmp")
 	if err := os.RemoveAll(tmp); err != nil {
 		return nil, fmt.Errorf("clean temporary files: %w", err)
@@ -64,7 +76,7 @@ func New(db *sql.DB, dataDir string, log *slog.Logger) (*Library, error) {
 			return nil, fmt.Errorf("create %s folder: %w", filepath.Base(d), err)
 		}
 	}
-	return &Library{db: db, log: log, dataDir: dataDir, maxUpload: defaultMaxUpload}, nil
+	return &Library{db: db, log: log, dataDir: dataDir, maxUpload: defaultMaxUpload, thumbs: t}, nil
 }
 
 // MaxUpload is the largest file Upload accepts, in bytes.
@@ -129,28 +141,44 @@ func (l *Library) Upload(userID, name string, r io.Reader) (Media, error) {
 
 	m := Media{ID: id, Kind: typ.Kind, Mime: typ.Mime, OriginalName: cleanName(name),
 		SizeBytes: size, SHA256: hex.EncodeToString(sum.Sum(nil)), Status: "pending"}
+	if err := l.insertUpload(userID, rel, m); err != nil {
+		os.Remove(final)
+		return Media{}, err
+	}
+	return m, nil
+}
+
+// insertUpload inserts the row of an uploaded file and queues its probe in the same
+// transaction, or returns a DuplicateError if the content is already stored.
+func (l *Library) insertUpload(userID, rel string, m Media) error {
+	tx, err := l.db.Begin()
+	if err != nil {
+		return fmt.Errorf("record media: %w", err)
+	}
+	defer tx.Rollback()
 	now := time.Now().Unix()
 	// One statement, so two simultaneous uploads of the same content cannot
 	// both pass the check.
-	res, err := l.db.Exec(`INSERT INTO media (id, user_id, kind, mime, origin, rel_path, original_name, size_bytes, sha256, sort_date, added_at)
+	res, err := tx.Exec(`INSERT INTO media (id, user_id, kind, mime, origin, rel_path, original_name, size_bytes, sha256, sort_date, added_at)
 		SELECT ?, ?, ?, ?, 'managed', ?, ?, ?, ?, ?, ?
 		WHERE NOT EXISTS (SELECT 1 FROM media WHERE user_id = ? AND sha256 = ? AND duplicate_of IS NULL)`,
 		m.ID, userID, m.Kind, m.Mime, rel, m.OriginalName, m.SizeBytes, m.SHA256, now, now, userID, m.SHA256)
 	if err != nil {
-		os.Remove(final)
-		return Media{}, fmt.Errorf("record media: %w", err)
+		return fmt.Errorf("record media: %w", err)
 	}
 	if added, _ := res.RowsAffected(); added == 0 {
-		os.Remove(final)
 		var existing string
-		err := l.db.QueryRow(`SELECT id FROM media WHERE user_id = ? AND sha256 = ? AND duplicate_of IS NULL`,
+		err := tx.QueryRow(`SELECT id FROM media WHERE user_id = ? AND sha256 = ? AND duplicate_of IS NULL`,
 			userID, m.SHA256).Scan(&existing)
 		if err != nil {
-			return Media{}, fmt.Errorf("find the duplicate: %w", err)
+			return fmt.Errorf("find the duplicate: %w", err)
 		}
-		return Media{}, &DuplicateError{ID: existing}
+		return &DuplicateError{ID: existing}
 	}
-	return m, nil
+	if err := jobs.Enqueue(tx, "probe", m.ID, ""); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Exists tells which of the hashes the library already holds, with the id of
