@@ -22,7 +22,16 @@ docs/     CONCEPTION.md
 
 ## Commandes
 
-À définir au jalon M0. N'en invente pas avant : lis les fichiers du dépôt.
+Serveur, depuis `server/` :
+- Contrôles : `gofmt -l .` (ne doit rien afficher), `go vet ./...`, `go test ./...`
+- Lancer : `go run ./cmd/omnilibrary-server` (écoute sur `127.0.0.1:8080`, option `-addr`), puis `curl http://127.0.0.1:8080/healthz`
+
+Appli, depuis `app/` :
+- Contrôles : `flutter pub get`, `flutter analyze`, `flutter test`
+- Lancer : `flutter run -d windows` ou `flutter run -d <id de l'émulateur>`
+- Builds de contrôle : `flutter build windows --debug`, `flutter build apk --debug`
+
+La CI (`.github/workflows/ci.yml`) rejoue les contrôles ci-dessus à chaque PR, avec Go 1.27 (lu dans `server/go.mod`) et Flutter 3.50.1 (épinglé dans le workflow). Garde les deux versions alignées avec celles de ta machine.
 
 ## Langues
 
