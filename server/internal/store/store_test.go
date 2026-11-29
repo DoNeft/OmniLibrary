@@ -69,12 +69,16 @@ func TestReopenReplaysMigrationsWithoutError(t *testing.T) {
 	}
 
 	second := openTest(t, dir)
+	files, err := migrationFiles.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var n int
 	if err := second.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 {
-		t.Errorf("recorded migrations = %d, want 1", n)
+	if n != len(files) {
+		t.Errorf("recorded migrations = %d, want %d (one per file)", n, len(files))
 	}
 }
 

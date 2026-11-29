@@ -2,14 +2,34 @@ package httpapi
 
 import (
 	"bytes"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/DoNeft/OmniLibrary/server/internal/auth"
+	"github.com/DoNeft/OmniLibrary/server/internal/store"
 )
 
 var testInfo = Info{Name: "OmniLibrary", Version: "test"}
+
+// newTestHandler serves a fresh database: no account yet, setup required.
+func newTestHandler(t *testing.T) (http.Handler, *auth.Service) {
+	t.Helper()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() }) // runs before t.TempDir is removed
+	svc, err := auth.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return NewHandler(testInfo, svc, quiet), svc
+}
 
 func TestHealthz(t *testing.T) {
 	tests := []struct {
@@ -24,7 +44,8 @@ func TestHealthz(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			NewHandler(testInfo).ServeHTTP(rec, httptest.NewRequest(tt.method, "/healthz", nil))
+			h, _ := newTestHandler(t)
+			h.ServeHTTP(rec, httptest.NewRequest(tt.method, "/healthz", nil))
 
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
@@ -38,7 +59,8 @@ func TestHealthz(t *testing.T) {
 
 func TestUnknownRouteIsNotFound(t *testing.T) {
 	rec := httptest.NewRecorder()
-	NewHandler(testInfo).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/nope", nil))
+	h, _ := newTestHandler(t)
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/nope", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
@@ -46,7 +68,8 @@ func TestUnknownRouteIsNotFound(t *testing.T) {
 
 func TestInfo(t *testing.T) {
 	rec := httptest.NewRecorder()
-	NewHandler(testInfo).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/info", nil))
+	h, _ := newTestHandler(t)
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/info", nil))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -54,7 +77,7 @@ func TestInfo(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("content type = %q", ct)
 	}
-	want := `{"name":"OmniLibrary","version":"test"}`
+	want := `{"name":"OmniLibrary","version":"test","setup_required":true}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Errorf("body = %s, want %s", got, want)
 	}
@@ -63,7 +86,8 @@ func TestInfo(t *testing.T) {
 func TestLoggingRecordsStatusButNeverTheQuery(t *testing.T) {
 	var out bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&out, nil))
-	handler := Logging(log, NewHandler(testInfo))
+	h, _ := newTestHandler(t)
+	handler := Logging(log, h)
 
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/nope?token=s3cret", nil))
 
