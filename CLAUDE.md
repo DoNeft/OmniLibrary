@@ -24,7 +24,9 @@ docs/     CONCEPTION.md
 
 Serveur, depuis `server/` :
 - Contrôles : `gofmt -l .` (ne doit rien afficher), `go vet ./...`, `go test ./...`
-- Lancer : `go run ./cmd/omnilibrary-server` (écoute sur `127.0.0.1:8080`, option `-addr`), puis `curl http://127.0.0.1:8080/healthz`
+- Lancer : `go run ./cmd/omnilibrary-server` (écoute sur `127.0.0.1:8080`, base dans `server/data/`), puis `curl http://127.0.0.1:8080/healthz` et `/api/v1/info`
+- Réglages (priorité : options > variables > fichier JSON > défauts) : `-addr` / `OMNILIBRARY_ADDR`, `-data` / `OMNILIBRARY_DATA`, `-log-level` / `OMNILIBRARY_LOG_LEVEL`, `-config` / `OMNILIBRARY_CONFIG` (clés du fichier : `addr`, `data_dir`, `log_level`)
+- Go n'est pas dans le PATH sur cette machine : `C:\Users\Hassine\dev\tools\go\bin`
 
 Appli, depuis `app/` :
 - Contrôles : `flutter pub get`, `flutter analyze`, `flutter test`
