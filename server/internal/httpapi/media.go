@@ -3,8 +3,11 @@ package httpapi
 import (
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +42,31 @@ type mediaView struct {
 	SizeBytes    int64  `json:"size_bytes"`
 	SHA256       string `json:"sha256"`
 	Status       string `json:"status"`
+	// Null until the media has been probed or its previews made.
+	Width        *int       `json:"width"`
+	Height       *int       `json:"height"`
+	DurationMS   *int64     `json:"duration_ms"`
+	Date         *time.Time `json:"date"`
+	ThumbVersion *int64     `json:"thumb_version"`
+}
+
+func newMediaView(m media.Media) mediaView {
+	v := mediaView{ID: m.ID, Kind: m.Kind, Mime: m.Mime, OriginalName: m.OriginalName,
+		SizeBytes: m.SizeBytes, SHA256: m.SHA256, Status: m.Status}
+	if m.Width > 0 {
+		v.Width, v.Height = &m.Width, &m.Height
+	}
+	if m.DurationMS > 0 {
+		v.DurationMS = &m.DurationMS
+	}
+	if !m.SortDate.IsZero() {
+		d := m.SortDate.UTC()
+		v.Date = &d
+	}
+	if m.ThumbVersion > 0 {
+		v.ThumbVersion = &m.ThumbVersion
+	}
+	return v
 }
 
 // upload stores the "file" part of a multipart form. The form is read as a
@@ -68,7 +96,7 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request, sess auth.Session) 
 			a.writeMediaError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, mediaView(m))
+		writeJSON(w, http.StatusCreated, newMediaView(m))
 		return
 	}
 }
@@ -107,6 +135,65 @@ func (a *api) exists(w http.ResponseWriter, r *http.Request, sess auth.Session) 
 	writeJSON(w, http.StatusOK, struct {
 		Items []item `json:"items"`
 	}{items})
+}
+
+func (a *api) getMedia(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	m, err := a.lib.Get(sess.UserID, r.PathValue("id"))
+	if err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newMediaView(m))
+}
+
+// preview serves the generated thumb or preview of a media. A version of the
+// picture never changes, so the app may keep it for ever: it asks for a new URL
+// (?v=thumb_version) when the previews are made again.
+func (a *api) preview(name string) sessionHandler {
+	return func(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+		path, version, err := a.lib.Preview(sess.UserID, r.PathValue("id"), name)
+		if err != nil {
+			a.writeMediaError(w, err)
+			return
+		}
+		a.serveFile(w, r, path, "image/webp", `"`+strconv.FormatInt(version, 10)+`"`,
+			"private, max-age=31536000, immutable")
+	}
+}
+
+// original serves the file as it was stored, with Range requests for video.
+func (a *api) original(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	m, path, err := a.lib.Original(sess.UserID, r.PathValue("id"))
+	if err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	// The file of an external folder may be edited: the app checks the ETag.
+	a.serveFile(w, r, path, m.Mime, "", "private, no-cache")
+}
+
+// serveFile answers with a file, honouring If-None-Match and Range. The
+// content type is the one the server detected, never one guessed from the name.
+func (a *api) serveFile(w http.ResponseWriter, r *http.Request, path, contentType, etag, cacheControl string) {
+	f, err := os.Open(path)
+	if err != nil {
+		a.writeMediaError(w, media.ErrNotFound)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		writeError(w, a.log, err)
+		return
+	}
+	if etag == "" {
+		etag = fmt.Sprintf(`"%x-%x"`, st.Size(), st.ModTime().UnixNano())
+	}
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	h.Set("ETag", etag)
+	h.Set("Cache-Control", cacheControl)
+	http.ServeContent(w, r, "", st.ModTime(), f)
 }
 
 type sourceView struct {
@@ -188,6 +275,10 @@ func (a *api) writeMediaError(w http.ResponseWriter, err error) {
 		writeProblem(w, http.StatusBadRequest, "invalid_path", err.Error())
 	case errors.Is(err, media.ErrNotFound):
 		writeProblem(w, http.StatusNotFound, "not_found", "Not found.")
+	case errors.Is(err, media.ErrNotReady):
+		writeProblem(w, http.StatusNotFound, "not_ready", "The preview is not ready yet.")
+	case errors.Is(err, media.ErrNoPreview):
+		writeProblem(w, http.StatusNotFound, "no_preview", "No preview is available for this file.")
 	default:
 		writeError(w, a.log, err)
 	}

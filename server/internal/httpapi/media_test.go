@@ -67,6 +67,10 @@ func TestMediaRoutesNeedASession(t *testing.T) {
 		{"POST", "/api/v1/sources"},
 		{"DELETE", "/api/v1/sources/x"},
 		{"POST", "/api/v1/sources/x/scan"},
+		{"GET", "/api/v1/media/x"},
+		{"GET", "/api/v1/media/x/thumb"},
+		{"GET", "/api/v1/media/x/preview"},
+		{"GET", "/api/v1/media/x/original"},
 	} {
 		if rec := call(t, h, r.method, r.path, "", ""); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s without a token = %d, want 401", r.method, r.path, rec.Code)
