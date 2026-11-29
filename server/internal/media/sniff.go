@@ -75,7 +75,8 @@ func sniffEBML(head []byte) (Type, bool) {
 }
 
 // sniffBrand reads the brand of an ISO base media file (MP4, MOV, HEIC, AVIF).
-// Audio-only brands are refused: the library has no music.
+// Video brands are listed one by one: the same container holds audio (M4A),
+// RAW photos (Canon CR3) and JPEG 2000, which are not videos.
 func sniffBrand(brand string) (Type, bool) {
 	switch brand {
 	case "avif", "avis":
@@ -84,8 +85,12 @@ func sniffBrand(brand string) (Type, bool) {
 		return Type{KindImage, "image/heic", ".heic"}, true
 	case "qt  ":
 		return Type{KindVideo, "video/quicktime", ".mov"}, true
-	case "M4A ", "M4B ", "M4P ":
-		return Type{}, false
+	case "avc1", "M4V ", "dash", "mmp4":
+		return Type{KindVideo, "video/mp4", ".mp4"}, true
 	}
-	return Type{KindVideo, "video/mp4", ".mp4"}, true
+	switch brand[:3] {
+	case "iso", "mp4", "3gp", "3g2": // isom, iso2 to iso6, mp41, mp42, 3gp4 to 3gp6, 3g2a
+		return Type{KindVideo, "video/mp4", ".mp4"}, true
+	}
+	return Type{}, false
 }
