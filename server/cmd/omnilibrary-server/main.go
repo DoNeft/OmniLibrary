@@ -24,6 +24,7 @@ import (
 	"github.com/DoNeft/OmniLibrary/server/internal/jobs"
 	"github.com/DoNeft/OmniLibrary/server/internal/media"
 	"github.com/DoNeft/OmniLibrary/server/internal/store"
+	"github.com/DoNeft/OmniLibrary/server/internal/thumbs"
 	"github.com/DoNeft/OmniLibrary/server/internal/tlsconf"
 )
 
@@ -65,7 +66,13 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 
-	lib, err := media.New(db, cfg.DataDir, log)
+	var thumbnailer media.Thumbnailer
+	if ff, err := thumbs.New(); err != nil {
+		log.Warn("no thumbnails until ffmpeg and ffprobe are installed: new media wait for them", "error", err)
+	} else {
+		thumbnailer = ff
+	}
+	lib, err := media.New(db, cfg.DataDir, log, thumbnailer)
 	if err != nil {
 		return err
 	}

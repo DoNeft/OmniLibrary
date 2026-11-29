@@ -68,7 +68,8 @@ func TestThousandExternalFilesAreIndexedAndHashedByTheQueue(t *testing.T) {
 	defer func() { stop(); <-done }()
 
 	deadline := time.Now().Add(60 * time.Second)
-	for query[int](t, db, `SELECT COUNT(*) FROM jobs`) != 0 {
+	// Without a thumbnailer the probe jobs of the hashed files stay queued.
+	for query[int](t, db, `SELECT COUNT(*) FROM jobs WHERE type IN ('scan', 'hash')`) != 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the queue did not finish")
 		}

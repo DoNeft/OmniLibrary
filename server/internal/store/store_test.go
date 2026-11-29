@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -106,4 +107,74 @@ func TestFailedMigrationLeavesNoTrace(t *testing.T) {
 	if recorded != 1 {
 		t.Errorf("recorded migrations = %d, want 1 (only 0001)", recorded)
 	}
+}
+
+// A database from before previews existed holds rows that were never probed:
+// migration 0004 queues them, and only them.
+func TestThumbnailsMigrationQueuesProbesForOldRows(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(t.TempDir(), "t.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	before := fstest.MapFS{}
+	entries, err := migrationFiles.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() >= "0004" {
+			continue
+		}
+		data, err := migrationFiles.ReadFile("migrations/" + e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[e.Name()] = &fstest.MapFile{Data: data}
+	}
+	if err := migrate(db, before); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, name, password_hash, created_at) VALUES ('u', 'u', 'x', 0)`,
+		`INSERT INTO media (id, user_id, kind, mime, origin, rel_path, original_name, size_bytes, sha256, status, sort_date, added_at) VALUES
+			('hashed', 'u', 'image', 'image/png', 'managed', 'a', 'a', 1, 'aa', 'pending', 0, 0),
+			('unhashed', 'u', 'image', 'image/png', 'managed', 'b', 'b', 1, NULL, 'pending', 0, 0),
+			('done', 'u', 'image', 'image/png', 'managed', 'c', 'c', 1, 'cc', 'ready', 0, 0)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := migrate(db, migrationsFS(t)); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := db.Query(`SELECT type, media_id FROM jobs`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var typ, id string
+		if err := rows.Scan(&typ, &id); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, typ+" "+id)
+	}
+	if len(got) != 1 || got[0] != "probe hashed" {
+		t.Errorf("jobs = %v, want only [probe hashed]", got)
+	}
+}
+
+func migrationsFS(t *testing.T) fs.FS {
+	t.Helper()
+	sub, err := fs.Sub(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sub
 }

@@ -20,6 +20,13 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: false # no dependencies yet, so no go.sum to key the cache on
+      # A static build, not apt's: Ubuntu's ffmpeg is too old (no stream groups
+      # in ffprobe), and the preview tests would then be skipped.
+      - name: ffmpeg, so that the preview tests run against the real thing
+        run: |
+          curl -fsSL -o ffmpeg.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz
+          mkdir "$RUNNER_TEMP/ffmpeg" && tar -xJf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=2 --wildcards '*/bin/ff*'
+          echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...

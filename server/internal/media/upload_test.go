@@ -19,8 +19,14 @@ import (
 	"github.com/DoNeft/OmniLibrary/server/internal/store"
 )
 
-// newLibrary returns a library over a fresh data folder with one user, "u".
+// newLibrary returns a library over a fresh data folder with one user, "u",
+// and no thumbnailer.
 func newLibrary(t *testing.T) (*Library, *sql.DB, string) {
+	t.Helper()
+	return newLibraryWith(t, nil)
+}
+
+func newLibraryWith(t testing.TB, tn Thumbnailer) (*Library, *sql.DB, string) {
 	t.Helper()
 	dir := t.TempDir()
 	db, err := store.Open(dir)
@@ -31,7 +37,7 @@ func newLibrary(t *testing.T) (*Library, *sql.DB, string) {
 	if _, err := db.Exec(`INSERT INTO users (id, name, password_hash, created_at) VALUES ('u', 'u', 'x', 0)`); err != nil {
 		t.Fatal(err)
 	}
-	lib, err := New(db, dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	lib, err := New(db, dir, slog.New(slog.NewTextHandler(io.Discard, nil)), tn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +192,7 @@ func TestStartupSweepsInterruptedUploads(t *testing.T) {
 	if err := os.WriteFile(stray, []byte("half a file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(db, dir, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if _, err := New(db, dir, slog.New(slog.NewTextHandler(io.Discard, nil)), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(stray); !errors.Is(err, fs.ErrNotExist) {

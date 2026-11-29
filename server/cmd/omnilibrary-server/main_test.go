@@ -80,7 +80,7 @@ func TestInfoFingerprintIsTheOneTheServerPresents(t *testing.T) {
 		t.Fatal(err)
 	}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	lib, err := media.New(db, dir, quiet)
+	lib, err := media.New(db, dir, quiet, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
