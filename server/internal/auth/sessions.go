@@ -48,16 +48,9 @@ func (s *Service) Login(ip, name, password, device string) (string, Session, err
 	if utf8.RuneCountInString(device) > maxDeviceNameLen {
 		return "", Session{}, ErrInvalidInput
 	}
-
-	var userID, hash string
-	err := s.db.QueryRow(`SELECT id, password_hash FROM users WHERE name = ?`, strings.TrimSpace(name)).Scan(&userID, &hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		hash = s.dummyHash // same work as for a real account, so timing does not reveal it
-	} else if err != nil {
-		return "", Session{}, fmt.Errorf("find user: %w", err)
-	}
-	if !verifyPassword(hash, password) || userID == "" {
-		return "", Session{}, ErrInvalidCredentials
+	userID, err := s.checkCredentials(ip, name, password)
+	if err != nil {
+		return "", Session{}, err
 	}
 
 	token, err := newToken()
@@ -77,6 +70,37 @@ func (s *Service) Login(ip, name, password, device string) (string, Session, err
 		return "", Session{}, fmt.Errorf("create session: %w", err)
 	}
 	return token, sess, nil
+}
+
+// checkCredentials returns the id of the account the password opens. The
+// whole check runs under one lock, so that a burst of simultaneous guesses is
+// counted one by one instead of all passing the throttle before the first
+// failure is recorded. Throttled attempts return at once without hashing, so
+// an attacker who is blocked does not hold the lock for long.
+func (s *Service) checkCredentials(ip, name, password string) (string, error) {
+	s.guard.Lock()
+	defer s.guard.Unlock()
+
+	name = strings.TrimSpace(name)
+	ipKey, nameKey := "login:"+ip, strings.ToLower(name)
+	if err := blocked(s.byIP.wait(ipKey), s.byName.wait(nameKey)); err != nil {
+		return "", err
+	}
+
+	var userID, hash string
+	err := s.db.QueryRow(`SELECT id, password_hash FROM users WHERE name = ?`, name).Scan(&userID, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		hash = s.dummyHash // same work as for a real account, so timing does not reveal it
+	} else if err != nil {
+		return "", fmt.Errorf("find user: %w", err)
+	}
+	if !verifyPassword(hash, password) || userID == "" {
+		s.byIP.fail(ipKey)
+		s.byName.fail(nameKey)
+		return "", ErrInvalidCredentials
+	}
+	s.byName.reset(nameKey) // not the IP: someone with an account of their own could else wipe their record
+	return userID, nil
 }
 
 // Authenticate resolves a bearer token to its live session.
