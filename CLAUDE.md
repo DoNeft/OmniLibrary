@@ -24,8 +24,8 @@ docs/     CONCEPTION.md
 
 Serveur, depuis `server/` :
 - Contrôles : `gofmt -l .` (ne doit rien afficher), `go vet ./...`, `go test ./...`
-- Lancer : `go run ./cmd/omnilibrary-server` (écoute sur `127.0.0.1:8080`, base dans `server/data/`), puis `curl http://127.0.0.1:8080/healthz` et `/api/v1/info`
-- Réglages (priorité : options > variables > fichier JSON > défauts) : `-addr` / `OMNILIBRARY_ADDR`, `-data` / `OMNILIBRARY_DATA`, `-log-level` / `OMNILIBRARY_LOG_LEVEL`, `-config` / `OMNILIBRARY_CONFIG` (clés du fichier : `addr`, `data_dir`, `log_level`)
+- Lancer : `go run ./cmd/omnilibrary-server` (écoute en HTTPS sur `127.0.0.1:8080`, base dans `server/data/`), puis `curl --cacert data/tls/cert.pem https://localhost:8080/healthz` et `/api/v1/info` (le certificat auto-signé est créé au premier lancement dans `data/tls/`)
+- Réglages (priorité : options > variables > fichier JSON > défauts) : `-addr` / `OMNILIBRARY_ADDR`, `-data` / `OMNILIBRARY_DATA`, `-log-level` / `OMNILIBRARY_LOG_LEVEL`, `-config` / `OMNILIBRARY_CONFIG`, `-tls` / `OMNILIBRARY_TLS` (`private` par défaut, ou `domain`), `-domain` / `OMNILIBRARY_DOMAIN` (clés du fichier : `addr`, `data_dir`, `log_level`, `tls`, `domain`). Le mode `domain` écoute sur `:443` par défaut et sur `:80` pour le défi Let's Encrypt
 - Go n'est pas dans le PATH sur cette machine : `C:\Users\Hassine\dev\tools\go\bin`
 
 Appli, depuis `app/` :

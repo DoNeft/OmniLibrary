@@ -20,7 +20,7 @@ Prérequis : Go 1.27, Flutter 3.50 (Android SDK avec NDK 28.2 ; Visual Studio av
 # Serveur
 cd server
 go test ./...
-go run ./cmd/omnilibrary-server        # http://127.0.0.1:8080/healthz
+go run ./cmd/omnilibrary-server        # https://localhost:8080/healthz (certificat auto-signé : voir CLAUDE.md)
 
 # Appli
 cd app
