@@ -28,6 +28,25 @@ func TestLoginOpensASessionForTheDevice(t *testing.T) {
 	}
 }
 
+func TestSessionKnowsIfTheUserIsAnAdministrator(t *testing.T) {
+	svc, db, _ := newTestServiceWithUser(t)
+	token, _, err := svc.Login("1.2.3.4", "alice", goodPassword, "pc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := svc.Authenticate(token)
+	if err != nil || !sess.IsAdmin {
+		t.Fatalf("the account created by setup: IsAdmin = %v, err = %v", sess.IsAdmin, err)
+	}
+
+	if _, err := db.Exec(`UPDATE users SET is_admin = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if sess, _ := svc.Authenticate(token); sess.IsAdmin {
+		t.Error("a user who is not an administrator is reported as one")
+	}
+}
+
 func TestLoginIgnoresCaseOfTheName(t *testing.T) {
 	svc, _, _ := newTestServiceWithUser(t)
 	if _, _, err := svc.Login("1.2.3.4", "ALICE", goodPassword, "pc"); err != nil {

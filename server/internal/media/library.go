@@ -67,6 +67,9 @@ func New(db *sql.DB, dataDir string, log *slog.Logger) (*Library, error) {
 	return &Library{db: db, log: log, dataDir: dataDir, maxUpload: defaultMaxUpload}, nil
 }
 
+// MaxUpload is the largest file Upload accepts, in bytes.
+func (l *Library) MaxUpload() int64 { return l.maxUpload }
+
 // Upload reads r once: the type is sniffed from the first bytes, the SHA-256
 // is computed while the file is written to a temporary file, and the file
 // goes into the library only if no one has stored the same content before.

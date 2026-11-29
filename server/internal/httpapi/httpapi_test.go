@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"database/sql"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DoNeft/OmniLibrary/server/internal/auth"
+	"github.com/DoNeft/OmniLibrary/server/internal/media"
 	"github.com/DoNeft/OmniLibrary/server/internal/store"
 )
 
@@ -23,7 +25,15 @@ func newTestHandler(t *testing.T) (http.Handler, *auth.Service) {
 
 func newTestHandlerFor(t *testing.T, info Info) (http.Handler, *auth.Service) {
 	t.Helper()
-	db, err := store.Open(t.TempDir())
+	h, svc, _ := newTestEnv(t, info)
+	return h, svc
+}
+
+// newTestEnv also returns the database, for tests that must change it directly.
+func newTestEnv(t *testing.T, info Info) (http.Handler, *auth.Service, *sql.DB) {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +43,11 @@ func newTestHandlerFor(t *testing.T, info Info) (http.Handler, *auth.Service) {
 		t.Fatal(err)
 	}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return NewHandler(info, svc, quiet), svc
+	lib, err := media.New(db, dir, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewHandler(info, svc, lib, quiet), svc, db
 }
 
 func TestHealthz(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/DoNeft/OmniLibrary/server/internal/auth"
 	"github.com/DoNeft/OmniLibrary/server/internal/httpapi"
+	"github.com/DoNeft/OmniLibrary/server/internal/media"
 	"github.com/DoNeft/OmniLibrary/server/internal/store"
 	"github.com/DoNeft/OmniLibrary/server/internal/tlsconf"
 )
@@ -68,7 +69,8 @@ func TestFingerprintIsPrintedOnlyWhenThereIsOne(t *testing.T) {
 
 func TestInfoFingerprintIsTheOneTheServerPresents(t *testing.T) {
 	cfg, client, fingerprint := selfSigned(t)
-	db, err := store.Open(t.TempDir())
+	dir := t.TempDir()
+	db, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +80,11 @@ func TestInfoFingerprintIsTheOneTheServerPresents(t *testing.T) {
 		t.Fatal(err)
 	}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler := httpapi.NewHandler(httpapi.Info{Name: "OmniLibrary", Version: "test", Fingerprint: fingerprint}, accounts, quiet)
+	lib, err := media.New(db, dir, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := httpapi.NewHandler(httpapi.Info{Name: "OmniLibrary", Version: "test", Fingerprint: fingerprint}, accounts, lib, quiet)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

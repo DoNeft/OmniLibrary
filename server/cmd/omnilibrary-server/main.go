@@ -14,12 +14,15 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/DoNeft/OmniLibrary/server/internal/auth"
 	"github.com/DoNeft/OmniLibrary/server/internal/config"
 	"github.com/DoNeft/OmniLibrary/server/internal/httpapi"
+	"github.com/DoNeft/OmniLibrary/server/internal/jobs"
+	"github.com/DoNeft/OmniLibrary/server/internal/media"
 	"github.com/DoNeft/OmniLibrary/server/internal/store"
 	"github.com/DoNeft/OmniLibrary/server/internal/tlsconf"
 )
@@ -62,6 +65,11 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 
+	lib, err := media.New(db, cfg.DataDir, log)
+	if err != nil {
+		return err
+	}
+
 	tlsCfg, fingerprint, challenge, err := setupTLS(cfg)
 	if err != nil {
 		return err
@@ -81,15 +89,23 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	announceSetupCode(os.Stderr, accounts.SetupCode())
 	announceFingerprint(os.Stderr, fingerprint)
 
+	// Whatever ends run, the workers are stopped and awaited before the
+	// database is closed.
+	ctx, stop := context.WithCancel(ctx)
+	workersDone := make(chan struct{})
+	go func() {
+		jobs.New(db, log, lib.Handlers()).Run(ctx, max(1, runtime.NumCPU()-1))
+		close(workersDone)
+	}()
+	defer func() { stop(); <-workersDone }()
+
 	info := httpapi.Info{Name: "OmniLibrary", Version: version, Fingerprint: fingerprint}
-	handler := httpapi.Logging(log, httpapi.NewHandler(info, accounts, log))
+	handler := httpapi.Logging(log, httpapi.NewHandler(info, accounts, lib, log))
 	if challenge == nil {
 		return serve(ctx, ln, tlsCfg, handler)
 	}
 
 	// If one server fails, stop the other so that run does not hang on it.
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
 	errs := make(chan error, 2)
 	go func() { errs <- serve(ctx, ln, tlsCfg, handler); stop() }()
 	go func() { errs <- serve(ctx, challengeLn, nil, challenge); stop() }()

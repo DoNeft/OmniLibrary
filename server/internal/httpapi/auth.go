@@ -115,9 +115,13 @@ func newSessionView(s auth.Session, currentID string) sessionView {
 	return sessionView{s.ID, s.DeviceName, s.CreatedAt.UTC(), s.LastSeenAt.UTC(), s.ExpiresAt.UTC(), s.ID == currentID}
 }
 
-// readJSON decodes the body into v, or answers 400 and returns false.
+// readJSON decodes a short body into v, or answers 400 and returns false.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	return readJSONLimit(w, r, v, maxBodyBytes)
+}
+
+func readJSONLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		writeProblem(w, http.StatusBadRequest, "invalid_request", "The request body is not valid.")
 		return false
