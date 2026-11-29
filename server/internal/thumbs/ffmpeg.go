@@ -75,15 +75,19 @@ func (f *FFmpeg) Probe(ctx context.Context, path string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
+	return parseProbe(out)
+}
+
+func parseProbe(out []byte) (Info, error) {
 	var p probeOutput
 	if err := json.Unmarshal(out, &p); err != nil {
 		return Info{}, fmt.Errorf("read ffprobe output: %w", err)
 	}
 	// A picture made of tiles (most phone HEIC and AVIF) is several streams
 	// that ffmpeg does not put back together by itself: its first stream is
-	// one tile, not the photo.
+	// one tile, not the photo. ffprobe names the type "Tile Grid".
 	for _, g := range p.Groups {
-		if g.Type == "TileGrid" {
+		if strings.ReplaceAll(g.Type, " ", "") == "TileGrid" {
 			return Info{}, fmt.Errorf("%w: picture made of tiles", ErrUnsupported)
 		}
 	}
@@ -147,9 +151,11 @@ func (f *FFmpeg) Render(ctx context.Context, path string, seek time.Duration, ou
 		graph += fmt.Sprintf(";[s%d]scale=w='if(gt(iw,ih),min(%[2]d,iw),-2)':h='if(gt(iw,ih),-2,min(%[2]d,ih))'[o%[1]d]", i, o.LongSide)
 	}
 	args = append(args, "-filter_complex", graph)
+	// compression_level 2 instead of the default 4: a 1920 px preview takes a
+	// third less time to encode, for a file 2 % bigger (measured, M5).
 	for i, o := range outs {
 		args = append(args, "-map", fmt.Sprintf("[o%d]", i), "-frames:v", "1",
-			"-c:v", "libwebp", "-quality", "75", "-f", "webp", "-y", o.Path)
+			"-c:v", "libwebp", "-quality", "75", "-compression_level", "2", "-f", "webp", "-y", o.Path)
 	}
 	_, err := f.run(ctx, f.ffmpeg, path, args...)
 	return err

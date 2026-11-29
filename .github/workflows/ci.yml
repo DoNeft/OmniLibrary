@@ -20,6 +20,8 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: false # no dependencies yet, so no go.sum to key the cache on
+      - name: ffmpeg, so that the preview tests run against the real thing
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...

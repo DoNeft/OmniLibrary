@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -57,16 +58,16 @@ func (f *fakeThumbnailer) Render(_ context.Context, _ string, seek time.Duration
 func picture() thumbs.Info { return thumbs.Info{Width: 800, Height: 600} }
 
 // runQueue works until no job is left to do, with the real queue.
-func runQueue(t *testing.T, lib *Library, db *sql.DB) {
+func runQueue(t testing.TB, lib *Library, db *sql.DB) {
 	t.Helper()
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
-		jobs.New(db, slog.New(slog.NewTextHandler(io.Discard, nil)), lib.Handlers()).Run(ctx, 2)
+		jobs.New(db, slog.New(slog.NewTextHandler(io.Discard, nil)), lib.Handlers()).Run(ctx, max(1, runtime.NumCPU()-1)) // as many workers as the server starts
 		close(done)
 	}()
 	defer func() { stop(); <-done }()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(5 * time.Minute)
 	for query[int](t, db, `SELECT COUNT(*) FROM jobs WHERE state IN ('queued', 'running')`) != 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the queue did not finish")
@@ -75,7 +76,7 @@ func runQueue(t *testing.T, lib *Library, db *sql.DB) {
 	}
 }
 
-func upload(t *testing.T, lib *Library, content []byte) Media {
+func upload(t testing.TB, lib *Library, content []byte) Media {
 	t.Helper()
 	m, err := lib.Upload("u", "x", bytes.NewReader(content))
 	if err != nil {

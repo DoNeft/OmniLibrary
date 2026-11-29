@@ -37,7 +37,7 @@ func writeFile(t *testing.T, path string, content []byte, mtime time.Time) {
 	}
 }
 
-func query[T any](t *testing.T, db *sql.DB, q string, args ...any) T {
+func query[T any](t testing.TB, db *sql.DB, q string, args ...any) T {
 	t.Helper()
 	var v T
 	if err := db.QueryRow(q, args...).Scan(&v); err != nil {

@@ -26,7 +26,7 @@ func newLibrary(t *testing.T) (*Library, *sql.DB, string) {
 	return newLibraryWith(t, nil)
 }
 
-func newLibraryWith(t *testing.T, tn Thumbnailer) (*Library, *sql.DB, string) {
+func newLibraryWith(t testing.TB, tn Thumbnailer) (*Library, *sql.DB, string) {
 	t.Helper()
 	dir := t.TempDir()
 	db, err := store.Open(dir)
