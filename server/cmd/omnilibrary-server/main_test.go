@@ -1,12 +1,28 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestSetupCodeIsPrintedWhateverTheLogLevel(t *testing.T) {
+	var out bytes.Buffer
+	announceSetupCode(&out, "ABCD-EFGH-JKLM")
+	if !strings.Contains(out.String(), "ABCD-EFGH-JKLM") {
+		t.Errorf("output %q lacks the code", out.String())
+	}
+
+	out.Reset()
+	announceSetupCode(&out, "") // administrator already exists
+	if out.Len() != 0 {
+		t.Errorf("printed %q although there is nothing to set up", out.String())
+	}
+}
 
 func TestServeStopsCleanlyWhenContextIsCancelled(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

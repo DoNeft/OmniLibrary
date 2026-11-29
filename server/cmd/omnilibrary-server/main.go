@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -61,14 +62,20 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	log.Info("listening", "addr", ln.Addr().String(), "version", version)
-	// The one place a secret is logged on purpose: the owner has no other way
-	// to read it. It stops working once the administrator exists.
-	if code := accounts.SetupCode(); code != "" {
-		log.Warn("first start: enter this code in the app to create the administrator", "setup_code", code)
-	}
+	announceSetupCode(os.Stderr, accounts.SetupCode())
 
 	handler := httpapi.NewHandler(httpapi.Info{Name: "OmniLibrary", Version: version}, accounts, log)
 	return serve(ctx, ln, httpapi.Logging(log, handler))
+}
+
+// announceSetupCode shows the owner the one-time code, the one secret the
+// server prints on purpose: there is no other way for them to read it, and it
+// stops working once the administrator exists. It goes straight to stderr, not
+// through the logger, so that -log-level error cannot hide it.
+func announceSetupCode(w io.Writer, code string) {
+	if code != "" {
+		fmt.Fprintf(w, "first start: enter this code in the app to create the administrator: %s\n", code)
+	}
 }
 
 // serve answers on ln until ctx is cancelled, then lets requests in flight
