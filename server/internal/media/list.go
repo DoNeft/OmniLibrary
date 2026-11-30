@@ -15,9 +15,9 @@ const (
 	maxListTags = 50
 )
 
-// ErrInvalidQuery is wrapped by the errors that blame the request, with a
+// ErrInvalidRequest is wrapped by the errors that blame the request, with a
 // message that is safe to show the client.
-var ErrInvalidQuery = errors.New("invalid query")
+var ErrInvalidRequest = errors.New("invalid request")
 
 // ListParams are the filters, the sort and the position of one page of the library.
 type ListParams struct {
@@ -58,7 +58,7 @@ type cursor struct {
 }
 
 func invalid(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrInvalidQuery, fmt.Sprintf(format, args...))
+	return fmt.Errorf("%w: %s", ErrInvalidRequest, fmt.Sprintf(format, args...))
 }
 
 // List returns one page of the library, and the cursor of the next one, empty

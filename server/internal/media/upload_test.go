@@ -172,7 +172,7 @@ func TestUploadRefusesWhatIsNotMedia(t *testing.T) {
 
 func TestUploadRefusesAFileOverTheLimit(t *testing.T) {
 	lib, _, dir := newLibrary(t)
-	lib.maxUpload = 64
+	lib.maxUpload.Store(64)
 	big := append(pngFile(1), make([]byte, 100)...)
 
 	if _, err := lib.Upload("u", "big.png", bytes.NewReader(big)); !errors.Is(err, ErrTooLarge) {

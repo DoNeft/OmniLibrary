@@ -198,8 +198,8 @@ func TestListRefusesWhatItDoesNotUnderstand(t *testing.T) {
 		"cursor of other order": {Sort: "name", Order: "desc", Cursor: byName},
 		"too many tags":         {Tags: many},
 	} {
-		if _, _, err := lib.List("u", p); !errors.Is(err, ErrInvalidQuery) {
-			t.Errorf("%s: error %v, want ErrInvalidQuery", name, err)
+		if _, _, err := lib.List("u", p); !errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("%s: error %v, want ErrInvalidRequest", name, err)
 		}
 	}
 }

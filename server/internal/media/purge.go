@@ -150,13 +150,14 @@ func exclude(tx *sql.Tx, id string) error {
 	return nil
 }
 
-// RunTrashPurge purges the trash when it starts and then every hour, until ctx
-// ends. retention is read each time, so a change of setting takes effect.
-func (l *Library) RunTrashPurge(ctx context.Context, retention func() time.Duration) {
+// RunTrashPurge purges the expired media when it starts and then every hour,
+// until ctx ends. The retention is read each time, so a change of setting
+// takes effect.
+func (l *Library) RunTrashPurge(ctx context.Context) {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	for {
-		n, err := l.PurgeTrash(time.Now().Add(-retention()), "")
+		n, err := l.PurgeExpired()
 		if err != nil {
 			l.log.Error("purge the trash", "error", err)
 		}

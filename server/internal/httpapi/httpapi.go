@@ -60,6 +60,8 @@ func NewHandler(info Info, svc *auth.Service, lib *media.Library, log *slog.Logg
 	mux.Handle("GET /api/v1/media/{id}/thumb", a.private(a.preview("thumb")))
 	mux.Handle("GET /api/v1/media/{id}/preview", a.private(a.preview("preview")))
 	mux.Handle("GET /api/v1/media/{id}/original", a.private(a.original))
+	mux.Handle("GET /api/v1/settings", a.admin(a.getSettings))
+	mux.Handle("PUT /api/v1/settings", a.admin(a.putSettings))
 	mux.Handle("GET /api/v1/sources", a.admin(a.listSources))
 	mux.Handle("POST /api/v1/sources", a.admin(a.addSource))
 	mux.Handle("DELETE /api/v1/sources/{id}", a.admin(a.deleteSource))

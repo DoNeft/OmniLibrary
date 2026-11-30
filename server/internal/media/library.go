@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -40,8 +41,8 @@ type Library struct {
 	db        *sql.DB
 	log       *slog.Logger
 	dataDir   string
-	maxUpload int64
-	thumbs    Thumbnailer // nil without ffmpeg
+	maxUpload atomic.Int64 // read by every upload, changed by SetSettings
+	thumbs    Thumbnailer  // nil without ffmpeg
 }
 
 // Media is what the app is told about a stored file.
@@ -77,11 +78,17 @@ func New(db *sql.DB, dataDir string, log *slog.Logger, t Thumbnailer) (*Library,
 			return nil, fmt.Errorf("create %s folder: %w", filepath.Base(d), err)
 		}
 	}
-	return &Library{db: db, log: log, dataDir: dataDir, maxUpload: defaultMaxUpload, thumbs: t}, nil
+	l := &Library{db: db, log: log, dataDir: dataDir, thumbs: t}
+	s, err := l.Settings()
+	if err != nil {
+		return nil, err
+	}
+	l.maxUpload.Store(s.MaxUploadBytes)
+	return l, nil
 }
 
 // MaxUpload is the largest file Upload accepts, in bytes.
-func (l *Library) MaxUpload() int64 { return l.maxUpload }
+func (l *Library) MaxUpload() int64 { return l.maxUpload.Load() }
 
 // Upload reads r once: the type is sniffed from the first bytes, the SHA-256
 // is computed while the file is written to a temporary file, and the file
@@ -91,7 +98,7 @@ func (l *Library) MaxUpload() int64 { return l.maxUpload }
 // row inserted after, so a crash leaves at worst an unreferenced file, never
 // a row without its file.
 func (l *Library) Upload(userID, name string, r io.Reader) (Media, error) {
-	limited := &io.LimitedReader{R: r, N: l.maxUpload + 1}
+	limited := &io.LimitedReader{R: r, N: l.MaxUpload() + 1}
 	head := make([]byte, HeadSize)
 	n, err := io.ReadFull(limited, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {

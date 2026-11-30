@@ -140,6 +140,37 @@ func (a *api) emptyTrash(w http.ResponseWriter, _ *http.Request, sess auth.Sessi
 	}{n})
 }
 
+func (a *api) getSettings(w http.ResponseWriter, _ *http.Request, _ auth.Session) {
+	s, err := a.lib.Settings()
+	if err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+// putSettings replaces both settings: a missing one is a mistake of the client,
+// not a reason to reset it.
+func (a *api) putSettings(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+	var in struct {
+		TrashDays      *int   `json:"trash_days"`
+		MaxUploadBytes *int64 `json:"max_upload_bytes"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.TrashDays == nil || in.MaxUploadBytes == nil {
+		writeProblem(w, http.StatusBadRequest, "invalid_request", "Send trash_days and max_upload_bytes.")
+		return
+	}
+	s := media.Settings{TrashDays: *in.TrashDays, MaxUploadBytes: *in.MaxUploadBytes}
+	if err := a.lib.SetSettings(s); err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
 // listParams reads the filters of the library from a query string.
 func listParams(q url.Values) (media.ListParams, error) {
 	p := media.ListParams{

@@ -274,7 +274,7 @@ func (a *api) writeMediaError(w http.ResponseWriter, err error) {
 		writeProblem(w, http.StatusRequestEntityTooLarge, "too_large", "The file is too large.")
 	case errors.Is(err, media.ErrInvalidPath):
 		writeProblem(w, http.StatusBadRequest, "invalid_path", err.Error())
-	case errors.Is(err, media.ErrInvalidQuery):
+	case errors.Is(err, media.ErrInvalidRequest):
 		writeProblem(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, media.ErrNotFound):
 		writeProblem(w, http.StatusNotFound, "not_found", "Not found.")
