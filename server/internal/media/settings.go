@@ -11,6 +11,8 @@ import (
 const (
 	defaultTrashDays = 30
 	maxTrashDays     = 3650
+	// A limit near the largest int64 would overflow the arithmetic of the upload.
+	maxMaxUpload = 1 << 40 // 1 TiB
 )
 
 // Settings are what the administrator may change, stored in the settings table.
@@ -51,8 +53,8 @@ func (l *Library) SetSettings(s Settings) error {
 	if s.TrashDays < 1 || s.TrashDays > maxTrashDays {
 		return invalid("trash_days must be between 1 and %d", maxTrashDays)
 	}
-	if s.MaxUploadBytes < 1 {
-		return invalid("max_upload_bytes must be positive")
+	if s.MaxUploadBytes < 1 || s.MaxUploadBytes > maxMaxUpload {
+		return invalid("max_upload_bytes must be between 1 and %d", int64(maxMaxUpload))
 	}
 	tx, err := l.db.Begin()
 	if err != nil {
@@ -80,5 +82,5 @@ func (l *Library) PurgeExpired() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return l.PurgeTrash(time.Now().AddDate(0, 0, -s.TrashDays), "")
+	return l.purgeTrash(time.Now().AddDate(0, 0, -s.TrashDays), "")
 }

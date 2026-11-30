@@ -238,6 +238,18 @@ func TestAJobStillRunningCannotChangeAnExcludedMedia(t *testing.T) {
 	}
 }
 
+// An empty user must not mean "everybody": only the scheduled purge has that scope.
+func TestPurgeTrashNeedsAUser(t *testing.T) {
+	lib, db, _ := newLibrary(t)
+	insertRow(t, db, row{id: "a", trashed: true})
+	if n, err := lib.PurgeTrash(time.Now().Add(time.Minute), ""); err == nil || n != 0 {
+		t.Errorf("PurgeTrash without a user = %d, %v; want an error", n, err)
+	}
+	if n := query[int](t, db, `SELECT COUNT(*) FROM media`); n != 1 {
+		t.Error("a purge without a user removed media")
+	}
+}
+
 func TestPurgeSkipsAMediaRestoredMeanwhile(t *testing.T) {
 	lib, db, _ := newLibrary(t)
 	insertRow(t, db, row{id: "a", trashed: true})
@@ -248,5 +260,47 @@ func TestPurgeSkipsAMediaRestoredMeanwhile(t *testing.T) {
 	}
 	if n := query[int](t, db, `SELECT COUNT(*) FROM media WHERE id = 'a'`); n != 1 {
 		t.Error("a restored media was purged")
+	}
+}
+
+// The scan follows a link that stays inside the source, and stores the link's
+// own path. Deleting "the file of the link" must remove the link and nothing
+// else: its target is another media, which nobody put in the trash.
+func TestPurgeThatDeletesFromDiskRemovesALinkAndNotItsTarget(t *testing.T) {
+	for _, linkIsTheOriginal := range []bool{false, true} {
+		lib, db, _ := newLibraryWith(t, &fakeThumbnailer{info: picture()})
+		src, srcDir := newSource(t, lib, db)
+		mtime := time.Unix(1_700_000_000, 0)
+		writeFile(t, filepath.Join(srcDir, "a.png"), pngFile(1), mtime)
+		symlink(t, filepath.Join(srcDir, "a.png"), filepath.Join(srcDir, "link.png"))
+		if err := lib.ScanSource("u", src); err != nil {
+			t.Fatal(err)
+		}
+		runQueue(t, lib, db)
+		mustExec(t, db, `UPDATE sources SET allow_disk_delete = 1`)
+
+		// Either the link or its target is the original of the pair.
+		first, second := "a.png", "link.png"
+		if linkIsTheOriginal {
+			first, second = second, first
+		}
+		mustExec(t, db, `UPDATE media SET duplicate_of = NULL, sha256 = NULL`)
+		mustExec(t, db, `UPDATE media SET sha256 = ? WHERE rel_path = ?`, hashOf(pngFile(1)), first)
+		mustExec(t, db, `UPDATE media SET duplicate_of = (SELECT id FROM media WHERE rel_path = ?), sha256 = ? WHERE rel_path = ?`,
+			first, hashOf(pngFile(1)), second)
+		link := query[string](t, db, `SELECT id FROM media WHERE rel_path = 'link.png'`)
+
+		lib.Trash("u", []string{link})
+		purgeAll(t, lib)
+
+		if !exists(filepath.Join(srcDir, "a.png")) {
+			t.Fatalf("link is the original = %v: the target of the link was deleted from disk", linkIsTheOriginal)
+		}
+		if _, err := os.Lstat(filepath.Join(srcDir, "link.png")); err == nil {
+			t.Errorf("link is the original = %v: the link itself is still there", linkIsTheOriginal)
+		}
+		if st := query[string](t, db, `SELECT status FROM media WHERE rel_path = 'a.png'`); st == "missing" || st == "excluded" {
+			t.Errorf("link is the original = %v: the target is now %s", linkIsTheOriginal, st)
+		}
 	}
 }

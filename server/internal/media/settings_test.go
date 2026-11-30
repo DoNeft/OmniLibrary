@@ -35,10 +35,12 @@ func TestSettingsStartWithTheDefaultsAndSurviveARestart(t *testing.T) {
 func TestSettingsRefuseValuesThatMakeNoSense(t *testing.T) {
 	lib, _, _ := newLibrary(t)
 	for name, s := range map[string]Settings{
-		"no retention":      {TrashDays: 0, MaxUploadBytes: 1 << 30},
-		"negative":          {TrashDays: -1, MaxUploadBytes: 1 << 30},
-		"ten years of bin":  {TrashDays: 3651, MaxUploadBytes: 1 << 30},
-		"nothing may enter": {TrashDays: 30, MaxUploadBytes: 0},
+		"no retention":           {TrashDays: 0, MaxUploadBytes: 1 << 30},
+		"negative":               {TrashDays: -1, MaxUploadBytes: 1 << 30},
+		"ten years of bin":       {TrashDays: 3651, MaxUploadBytes: 1 << 30},
+		"nothing may enter":      {TrashDays: 30, MaxUploadBytes: 0},
+		"a limit that overflows": {TrashDays: 30, MaxUploadBytes: 1<<62 + 1},
+		"just over a tebibyte":   {TrashDays: 30, MaxUploadBytes: maxMaxUpload + 1},
 	} {
 		if err := lib.SetSettings(s); !errors.Is(err, ErrInvalidRequest) {
 			t.Errorf("%s: %v, want ErrInvalidRequest", name, err)

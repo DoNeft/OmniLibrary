@@ -11,11 +11,19 @@ import (
 	"time"
 )
 
-// PurgeTrash removes for good the media put in the trash before the given
-// time, and returns how many it removed. An empty userID means every user,
-// for the scheduled purge. A media that fails is skipped and reported: the
-// others still go, and the next purge tries it again.
+// PurgeTrash removes for good the media of one user that were put in the trash
+// before the given time, and returns how many it removed.
 func (l *Library) PurgeTrash(before time.Time, userID string) (int, error) {
+	if userID == "" {
+		return 0, errors.New("purge the trash: no user") // not "everybody": see PurgeExpired
+	}
+	return l.purgeTrash(before, userID)
+}
+
+// purgeTrash is PurgeTrash for one user, or for every user when userID is
+// empty, which only the scheduled purge may ask for. A media that fails is
+// skipped and reported: the others still go, and the next purge tries it again.
+func (l *Library) purgeTrash(before time.Time, userID string) (int, error) {
 	rows, err := l.db.Query(`SELECT id FROM media WHERE deleted_at IS NOT NULL AND deleted_at <= ?
 		AND status <> 'excluded' AND (? = '' OR user_id = ?)`, before.Unix(), userID, userID)
 	if err != nil {
@@ -118,11 +126,12 @@ func (l *Library) purge(id string, before time.Time) (bool, error) {
 }
 
 // removeExternalFile deletes the file of an external media, for a source that
-// allows it, and says whether the file is now gone. The path is resolved
-// afresh, with the usual checks, so a link cannot send the deletion outside
-// the source.
+// allows it, and says whether the file is now gone. The folder is resolved
+// afresh, with the usual checks, so that a link cannot send the deletion
+// outside the source. A link inside the source is removed itself, never its
+// target, which is another media.
 func (l *Library) removeExternalFile(id string) bool {
-	path, err := l.locate(id)
+	path, err := l.entryPath(id)
 	if err == nil {
 		err = os.Remove(path)
 	}
