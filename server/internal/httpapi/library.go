@@ -100,8 +100,10 @@ func (a *api) change(w http.ResponseWriter, r *http.Request, sess auth.Session, 
 // have are skipped without a word, so a client cannot probe for ids.
 func (a *api) batch(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 	var in struct {
-		Action string
-		IDs    []string
+		Action  string
+		IDs     []string
+		TagID   string `json:"tag_id"`
+		AlbumID string `json:"album_id"`
 	}
 	if !readJSONLimit(w, r, &in, maxBatchBody) {
 		return
@@ -110,22 +112,29 @@ func (a *api) batch(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 		writeProblem(w, http.StatusBadRequest, "invalid_request", "Send between 1 and 1000 ids.")
 		return
 	}
-	actions := map[string]func() error{
-		"favorite":   func() error { return a.lib.SetFavorite(sess.UserID, in.IDs, true) },
-		"unfavorite": func() error { return a.lib.SetFavorite(sess.UserID, in.IDs, false) },
-		"trash":      func() error { return a.lib.Trash(sess.UserID, in.IDs) },
-		"restore":    func() error { return a.lib.Restore(sess.UserID, in.IDs) },
+	user := sess.UserID
+	actions := map[string]struct {
+		needs string // "tag_id" or "album_id" when the action works on one
+		do    func() error
+	}{
+		"favorite":     {"", func() error { return a.lib.SetFavorite(user, in.IDs, true) }},
+		"unfavorite":   {"", func() error { return a.lib.SetFavorite(user, in.IDs, false) }},
+		"trash":        {"", func() error { return a.lib.Trash(user, in.IDs) }},
+		"restore":      {"", func() error { return a.lib.Restore(user, in.IDs) }},
+		"add_tag":      {"tag_id", func() error { return a.lib.TagMedia(user, in.TagID, in.IDs) }},
+		"remove_tag":   {"tag_id", func() error { return a.lib.UntagMedia(user, in.TagID, in.IDs) }},
+		"add_album":    {"album_id", func() error { return a.lib.AddToAlbum(user, in.AlbumID, in.IDs) }},
+		"remove_album": {"album_id", func() error { return a.lib.RemoveFromAlbum(user, in.AlbumID, in.IDs) }},
 	}
-	do, ok := actions[in.Action]
-	if !ok {
+	action, ok := actions[in.Action]
+	switch {
+	case !ok:
 		writeProblem(w, http.StatusBadRequest, "invalid_request", "Unknown action.")
-		return
+	case action.needs == "tag_id" && in.TagID == "", action.needs == "album_id" && in.AlbumID == "":
+		writeProblem(w, http.StatusBadRequest, "invalid_request", "This action needs "+action.needs+".")
+	default:
+		a.noContent(w, action.do())
 	}
-	if err := do(); err != nil {
-		a.writeMediaError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // emptyTrash removes for good everything in the user's trash, now.

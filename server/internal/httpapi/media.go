@@ -21,6 +21,8 @@ const (
 	maxExistsBody = 128 << 10
 	// Room for the other parts of the form around the file.
 	multipartSlack = 1 << 20
+	// An album id is 32 characters; anything much longer is not one.
+	maxFieldBytes = 128
 )
 
 // admin runs next only for an administrator.
@@ -72,6 +74,12 @@ func newMediaView(m media.Media) mediaView {
 
 // upload stores the "file" part of a multipart form. The form is read as a
 // stream, never buffered, and the client's file name is only kept as a label.
+//
+// The optional album_id field puts the file in an album in the same request,
+// also when the content was already in the library: that is how an import
+// fills an album with files it sends or has sent before. The field may come
+// before or after the file; before, a wrong album is refused before the file
+// is read.
 func (a *api) upload(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 	r.Body = http.MaxBytesReader(w, r.Body, a.lib.MaxUpload()+multipartSlack)
 	form, err := r.MultipartReader()
@@ -79,27 +87,63 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request, sess auth.Session) 
 		writeProblem(w, http.StatusBadRequest, "invalid_request", "The request body is not valid.")
 		return
 	}
+	var albumID string
+	var stored media.Media
+	var uploadErr error
+	received := false
 	for {
 		part, err := form.NextPart()
 		if errors.Is(err, io.EOF) {
-			writeProblem(w, http.StatusBadRequest, "invalid_request", "The form has no file.")
-			return
+			break
 		}
 		if err != nil {
 			a.writeMediaError(w, err)
 			return
 		}
-		if part.FormName() != "file" || part.FileName() == "" {
-			continue
+		switch {
+		case part.FormName() == "album_id" && part.FileName() == "":
+			raw, err := io.ReadAll(io.LimitReader(part, maxFieldBytes))
+			if err != nil {
+				a.writeMediaError(w, err)
+				return
+			}
+			albumID = string(raw)
+			if albumID != "" && !received {
+				if _, err := a.lib.Album(sess.UserID, albumID); err != nil {
+					a.writeMediaError(w, err)
+					return
+				}
+			}
+		case part.FormName() == "file" && part.FileName() != "" && !received:
+			received = true
+			stored, uploadErr = a.lib.Upload(sess.UserID, part.FileName(), part)
+			var dup *media.DuplicateError
+			if uploadErr != nil && !errors.As(uploadErr, &dup) {
+				a.writeMediaError(w, uploadErr)
+				return
+			}
 		}
-		m, err := a.lib.Upload(sess.UserID, part.FileName(), part)
-		if err != nil {
-			a.writeMediaError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, newMediaView(m))
+	}
+	if !received {
+		writeProblem(w, http.StatusBadRequest, "invalid_request", "The form has no file.")
 		return
 	}
+
+	id, dup := stored.ID, (*media.DuplicateError)(nil)
+	if errors.As(uploadErr, &dup) {
+		id = dup.ID
+	}
+	if albumID != "" {
+		if err := a.lib.AddToAlbum(sess.UserID, albumID, []string{id}); err != nil {
+			a.writeMediaError(w, err)
+			return
+		}
+	}
+	if dup != nil {
+		a.writeMediaError(w, uploadErr)
+		return
+	}
+	writeJSON(w, http.StatusCreated, newMediaView(stored))
 }
 
 // exists answers which of the given SHA-256 the library already holds.
@@ -145,7 +189,18 @@ func (a *api) getMedia(w http.ResponseWriter, r *http.Request, sess auth.Session
 		a.writeMediaError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newMediaView(m))
+	tagIDs, err := a.lib.MediaTags(sess.UserID, m.ID)
+	if err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	if tagIDs == nil {
+		tagIDs = []string{} // [] rather than null
+	}
+	writeJSON(w, http.StatusOK, struct {
+		mediaView
+		TagIDs []string `json:"tag_ids"`
+	}{newMediaView(m), tagIDs})
 }
 
 // preview serves the generated thumb or preview of a media. A version of the
@@ -198,68 +253,6 @@ func (a *api) serveFile(w http.ResponseWriter, r *http.Request, path, contentTyp
 	http.ServeContent(w, r, "", st.ModTime(), f)
 }
 
-type sourceView struct {
-	ID              string     `json:"id"`
-	Label           string     `json:"label"`
-	Path            string     `json:"path"`
-	LastScanAt      *time.Time `json:"last_scan_at"`
-	AllowDiskDelete bool       `json:"allow_disk_delete"`
-}
-
-func newSourceView(s media.Source) sourceView {
-	v := sourceView{ID: s.ID, Label: s.Label, Path: s.Path, AllowDiskDelete: s.AllowDiskDelete}
-	if !s.LastScanAt.IsZero() {
-		t := s.LastScanAt.UTC()
-		v.LastScanAt = &t
-	}
-	return v
-}
-
-func (a *api) listSources(w http.ResponseWriter, _ *http.Request, sess auth.Session) {
-	list, err := a.lib.Sources(sess.UserID)
-	if err != nil {
-		a.writeMediaError(w, err)
-		return
-	}
-	items := make([]sourceView, 0, len(list))
-	for _, s := range list {
-		items = append(items, newSourceView(s))
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Items      []sourceView `json:"items"`
-		NextCursor *string      `json:"next_cursor"`
-	}{Items: items})
-}
-
-func (a *api) addSource(w http.ResponseWriter, r *http.Request, sess auth.Session) {
-	var in struct{ Label, Path string }
-	if !readJSON(w, r, &in) {
-		return
-	}
-	src, err := a.lib.AddSource(sess.UserID, in.Label, in.Path)
-	if err != nil {
-		a.writeMediaError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, newSourceView(src))
-}
-
-func (a *api) deleteSource(w http.ResponseWriter, r *http.Request, sess auth.Session) {
-	if err := a.lib.DeleteSource(sess.UserID, r.PathValue("id")); err != nil {
-		a.writeMediaError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (a *api) scanSource(w http.ResponseWriter, r *http.Request, sess auth.Session) {
-	if err := a.lib.ScanSource(sess.UserID, r.PathValue("id")); err != nil {
-		a.writeMediaError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusAccepted)
-}
-
 // writeMediaError maps an error of the media package to its HTTP answer, and
 // leaves any other error to writeError.
 func (a *api) writeMediaError(w http.ResponseWriter, err error) {
@@ -280,6 +273,8 @@ func (a *api) writeMediaError(w http.ResponseWriter, err error) {
 		writeProblem(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, media.ErrNotFound):
 		writeProblem(w, http.StatusNotFound, "not_found", "Not found.")
+	case errors.Is(err, media.ErrExists):
+		writeProblem(w, http.StatusConflict, "already_exists", "This name is already used.")
 	case errors.Is(err, media.ErrNotReady):
 		writeProblem(w, http.StatusNotFound, "not_ready", "The preview is not ready yet.")
 	case errors.Is(err, media.ErrNoPreview):
