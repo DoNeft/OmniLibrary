@@ -148,7 +148,7 @@ func (l *Library) renderThumbs(ctx context.Context, id string) error {
 			return fmt.Errorf("store %s: %w", name, err)
 		}
 	}
-	_, err = l.db.Exec(`UPDATE media SET status = 'ready', thumbs_at = ? WHERE id = ?`, time.Now().Unix(), id)
+	_, err = l.db.Exec(`UPDATE media SET status = 'ready', thumbs_at = ? WHERE id = ? AND status <> 'excluded'`, time.Now().Unix(), id)
 	if err != nil {
 		return fmt.Errorf("mark media ready: %w", err)
 	}

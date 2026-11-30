@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/DoNeft/OmniLibrary/server/internal/auth"
 	"github.com/DoNeft/OmniLibrary/server/internal/media"
@@ -34,6 +35,109 @@ func (a *api) listMedia(w http.ResponseWriter, r *http.Request, sess auth.Sessio
 		out.NextCursor = &next
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// maxBatchIDs is how many media one batch may name; the app cuts larger
+// selections into several requests.
+const (
+	maxBatchIDs = 1000
+	// 1000 ids of 32 characters, with their quotes and commas, fit in 40 KB.
+	maxBatchBody = 128 << 10
+)
+
+// findMedia answers 404 and returns false for a media the user does not have.
+func (a *api) findMedia(w http.ResponseWriter, r *http.Request, sess auth.Session) (string, bool) {
+	id := r.PathValue("id")
+	if _, err := a.lib.Get(sess.UserID, id); err != nil {
+		a.writeMediaError(w, err)
+		return "", false
+	}
+	return id, true
+}
+
+func (a *api) patchMedia(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	var in struct{ Favorite *bool }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Favorite == nil {
+		writeProblem(w, http.StatusBadRequest, "invalid_request", "Nothing to change.")
+		return
+	}
+	id, ok := a.findMedia(w, r, sess)
+	if !ok {
+		return
+	}
+	if err := a.lib.SetFavorite(sess.UserID, []string{id}, *in.Favorite); err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	a.getMedia(w, r, sess)
+}
+
+// trashMedia and restoreMedia answer 204 even when there was nothing to do.
+func (a *api) trashMedia(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	a.change(w, r, sess, a.lib.Trash)
+}
+
+func (a *api) restoreMedia(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	a.change(w, r, sess, a.lib.Restore)
+}
+
+func (a *api) change(w http.ResponseWriter, r *http.Request, sess auth.Session, do func(string, []string) error) {
+	id, ok := a.findMedia(w, r, sess)
+	if !ok {
+		return
+	}
+	if err := do(sess.UserID, []string{id}); err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// batch applies one action to up to maxBatchIDs media. Ids the user does not
+// have are skipped without a word, so a client cannot probe for ids.
+func (a *api) batch(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	var in struct {
+		Action string
+		IDs    []string
+	}
+	if !readJSONLimit(w, r, &in, maxBatchBody) {
+		return
+	}
+	if len(in.IDs) == 0 || len(in.IDs) > maxBatchIDs {
+		writeProblem(w, http.StatusBadRequest, "invalid_request", "Send between 1 and 1000 ids.")
+		return
+	}
+	actions := map[string]func() error{
+		"favorite":   func() error { return a.lib.SetFavorite(sess.UserID, in.IDs, true) },
+		"unfavorite": func() error { return a.lib.SetFavorite(sess.UserID, in.IDs, false) },
+		"trash":      func() error { return a.lib.Trash(sess.UserID, in.IDs) },
+		"restore":    func() error { return a.lib.Restore(sess.UserID, in.IDs) },
+	}
+	do, ok := actions[in.Action]
+	if !ok {
+		writeProblem(w, http.StatusBadRequest, "invalid_request", "Unknown action.")
+		return
+	}
+	if err := do(); err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// emptyTrash removes for good everything in the user's trash, now.
+func (a *api) emptyTrash(w http.ResponseWriter, _ *http.Request, sess auth.Session) {
+	n, err := a.lib.PurgeTrash(time.Now(), sess.UserID)
+	if err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Purged int `json:"purged"`
+	}{n})
 }
 
 // listParams reads the filters of the library from a query string.
