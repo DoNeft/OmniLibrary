@@ -69,3 +69,22 @@ func (a *api) scanSource(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
+
+func (a *api) patchSource(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	var in struct {
+		AllowDiskDelete *bool `json:"allow_disk_delete"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.AllowDiskDelete == nil {
+		writeProblem(w, http.StatusBadRequest, "invalid_request", "Nothing to change.")
+		return
+	}
+	src, err := a.lib.SetAllowDiskDelete(sess.UserID, r.PathValue("id"), *in.AllowDiskDelete)
+	if err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newSourceView(src))
+}

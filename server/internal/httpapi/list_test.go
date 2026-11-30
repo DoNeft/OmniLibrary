@@ -86,6 +86,33 @@ func TestListFiltersComeFromTheQueryString(t *testing.T) {
 	}
 }
 
+func TestRandomIsAShuffledSliceOfTheLibrary(t *testing.T) {
+	h, token, db := configuredEnv(t)
+	for i := 0; i < 3; i++ {
+		uploadID(t, h, token, pngFile(i))
+	}
+	if _, err := db.Exec(`UPDATE media SET status = 'ready'`); err != nil { // as if the previews were made
+		t.Fatal(err)
+	}
+
+	var page struct {
+		Items []struct{ ID string }
+		Total int
+	}
+	rec := get(t, h, "/api/v1/media/random?seed=7&offset=1&count=5", token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET = %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || len(page.Items) != 2 || page.Total != 3 {
+		t.Fatalf("page = %+v (%v), want the last 2 of 3", page, err)
+	}
+	for _, q := range []string{"", "seed=x", "seed=1&offset=-1", "seed=1&count=many", "seed=1&kind=audio"} {
+		if rec := get(t, h, "/api/v1/media/random?"+q, token); rec.Code != http.StatusBadRequest {
+			t.Errorf("?%s = %d, want 400", q, rec.Code)
+		}
+	}
+}
+
 func TestListRefusesABadQuery(t *testing.T) {
 	h, token, _ := configuredEnv(t)
 	for _, q := range []string{"sort=colour", "kind=audio", "favorite=maybe", "limit=many", "cursor=!!"} {

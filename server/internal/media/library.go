@@ -60,6 +60,7 @@ type Media struct {
 	SHA256       string
 	Status       string
 	Favorite     bool
+	DuplicateOf  string // the id of the original, for a copy
 	// Known once the media has been probed; zero before.
 	Width, Height int
 	DurationMS    int64

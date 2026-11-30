@@ -37,6 +37,49 @@ func (a *api) listMedia(w http.ResponseWriter, r *http.Request, sess auth.Sessio
 	writeJSON(w, http.StatusOK, out)
 }
 
+// randomMedia answers a slice of a shuffled order that the seed fixes. The
+// filters are those of the list; sort and cursor mean nothing here.
+func (a *api) randomMedia(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	q := r.URL.Query()
+	p, err := listParams(q)
+	seed, seedErr := strconv.ParseInt(q.Get("seed"), 10, 64)
+	offset, offsetErr := optionalInt(q.Get("offset"))
+	count, countErr := optionalInt(q.Get("count"))
+	if err = firstError(err, seedErr, offsetErr, countErr); err != nil {
+		writeProblem(w, http.StatusBadRequest, "invalid_request", "seed, offset and count must be numbers, and seed is required.")
+		return
+	}
+	items, total, err := a.lib.Random(sess.UserID, p, seed, offset, count)
+	if err != nil {
+		a.writeMediaError(w, err)
+		return
+	}
+	views := make([]mediaView, 0, len(items))
+	for _, m := range items {
+		views = append(views, newMediaView(m))
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Items []mediaView `json:"items"`
+		Total int         `json:"total"`
+	}{views, total})
+}
+
+func optionalInt(s string) (int, error) {
+	if s == "" {
+		return 0, nil
+	}
+	return strconv.Atoi(s)
+}
+
+func firstError(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // maxBatchIDs is how many media one batch may name; the app cuts larger
 // selections into several requests.
 const (

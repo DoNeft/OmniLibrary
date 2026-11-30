@@ -52,6 +52,7 @@ func NewHandler(info Info, svc *auth.Service, lib *media.Library, log *slog.Logg
 	mux.Handle("POST /api/v1/media", a.private(a.upload))
 	mux.Handle("POST /api/v1/media/exists", a.private(a.exists))
 	mux.Handle("POST /api/v1/media/batch", a.private(a.batch))
+	mux.Handle("GET /api/v1/media/random", a.private(a.randomMedia))
 	mux.Handle("GET /api/v1/media/{id}", a.private(a.getMedia))
 	mux.Handle("PATCH /api/v1/media/{id}", a.private(a.patchMedia))
 	mux.Handle("DELETE /api/v1/media/{id}", a.private(a.trashMedia))
@@ -74,6 +75,7 @@ func NewHandler(info Info, svc *auth.Service, lib *media.Library, log *slog.Logg
 	mux.Handle("PUT /api/v1/settings", a.admin(a.putSettings))
 	mux.Handle("GET /api/v1/sources", a.admin(a.listSources))
 	mux.Handle("POST /api/v1/sources", a.admin(a.addSource))
+	mux.Handle("PATCH /api/v1/sources/{id}", a.admin(a.patchSource))
 	mux.Handle("DELETE /api/v1/sources/{id}", a.admin(a.deleteSource))
 	mux.Handle("POST /api/v1/sources/{id}/scan", a.admin(a.scanSource))
 	mux.Handle("/api/v1/", a.private(func(w http.ResponseWriter, r *http.Request, _ auth.Session) {

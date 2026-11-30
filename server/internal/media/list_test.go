@@ -179,6 +179,19 @@ func TestListFilters(t *testing.T) {
 	}
 }
 
+func TestAListedDuplicateNamesItsOriginal(t *testing.T) {
+	lib, db, _ := newLibrary(t)
+	insertRow(t, db, row{id: "a"})
+	insertRow(t, db, row{id: "b", dupOf: "a"})
+	items, _, err := lib.List("u", ListParams{Duplicates: true})
+	if err != nil || len(items) != 1 || items[0].DuplicateOf != "a" {
+		t.Fatalf("duplicates = %+v, %v; want b pointing at a", items, err)
+	}
+	if m, err := lib.Get("u", "a"); err != nil || m.DuplicateOf != "" {
+		t.Errorf("an original = %+v, %v; want no DuplicateOf", m, err)
+	}
+}
+
 func TestListRefusesWhatItDoesNotUnderstand(t *testing.T) {
 	lib, db, _ := newLibrary(t)
 	for i := 0; i < 3; i++ {

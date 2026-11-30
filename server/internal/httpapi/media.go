@@ -45,6 +45,8 @@ type mediaView struct {
 	SHA256       string `json:"sha256"`
 	Status       string `json:"status"`
 	Favorite     bool   `json:"favorite"`
+	// Null for an original.
+	DuplicateOf *string `json:"duplicate_of"`
 	// Null until the media has been probed or its previews made.
 	Width        *int       `json:"width"`
 	Height       *int       `json:"height"`
@@ -56,6 +58,9 @@ type mediaView struct {
 func newMediaView(m media.Media) mediaView {
 	v := mediaView{ID: m.ID, Kind: m.Kind, Mime: m.Mime, OriginalName: m.OriginalName,
 		SizeBytes: m.SizeBytes, SHA256: m.SHA256, Status: m.Status, Favorite: m.Favorite}
+	if m.DuplicateOf != "" {
+		v.DuplicateOf = &m.DuplicateOf
+	}
 	if m.Width > 0 {
 		v.Width, v.Height = &m.Width, &m.Height
 	}

@@ -10,21 +10,21 @@ import (
 )
 
 // mediaColumns are the columns scanMedia reads.
-const mediaColumns = `id, kind, mime, original_name, size_bytes, sha256, status, is_favorite,
+const mediaColumns = `id, kind, mime, original_name, size_bytes, sha256, status, is_favorite, duplicate_of,
 	width, height, duration_ms, sort_date, thumbs_at`
 
 // scanMedia reads one row of mediaColumns, followed by the extra values.
 func scanMedia(row interface{ Scan(...any) error }, extra ...any) (Media, error) {
 	var m Media
 	var width, height, duration, thumbVersion sql.NullInt64
-	var sha sql.NullString
+	var sha, duplicateOf sql.NullString
 	var sortDate int64
 	dest := append([]any{&m.ID, &m.Kind, &m.Mime, &m.OriginalName, &m.SizeBytes, &sha, &m.Status, &m.Favorite,
-		&width, &height, &duration, &sortDate, &thumbVersion}, extra...)
+		&duplicateOf, &width, &height, &duration, &sortDate, &thumbVersion}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return Media{}, err
 	}
-	m.SHA256, m.SortDate = sha.String, time.Unix(sortDate, 0)
+	m.SHA256, m.DuplicateOf, m.SortDate = sha.String, duplicateOf.String, time.Unix(sortDate, 0)
 	m.Width, m.Height = int(width.Int64), int(height.Int64)
 	m.DurationMS, m.ThumbVersion = duration.Int64, thumbVersion.Int64
 	return m, nil
