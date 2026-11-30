@@ -53,6 +53,7 @@ type Media struct {
 	SizeBytes    int64
 	SHA256       string
 	Status       string
+	Favorite     bool
 	// Known once the media has been probed; zero before.
 	Width, Height int
 	DurationMS    int64

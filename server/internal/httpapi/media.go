@@ -42,6 +42,7 @@ type mediaView struct {
 	SizeBytes    int64  `json:"size_bytes"`
 	SHA256       string `json:"sha256"`
 	Status       string `json:"status"`
+	Favorite     bool   `json:"favorite"`
 	// Null until the media has been probed or its previews made.
 	Width        *int       `json:"width"`
 	Height       *int       `json:"height"`
@@ -52,7 +53,7 @@ type mediaView struct {
 
 func newMediaView(m media.Media) mediaView {
 	v := mediaView{ID: m.ID, Kind: m.Kind, Mime: m.Mime, OriginalName: m.OriginalName,
-		SizeBytes: m.SizeBytes, SHA256: m.SHA256, Status: m.Status}
+		SizeBytes: m.SizeBytes, SHA256: m.SHA256, Status: m.Status, Favorite: m.Favorite}
 	if m.Width > 0 {
 		v.Width, v.Height = &m.Width, &m.Height
 	}
@@ -273,6 +274,8 @@ func (a *api) writeMediaError(w http.ResponseWriter, err error) {
 		writeProblem(w, http.StatusRequestEntityTooLarge, "too_large", "The file is too large.")
 	case errors.Is(err, media.ErrInvalidPath):
 		writeProblem(w, http.StatusBadRequest, "invalid_path", err.Error())
+	case errors.Is(err, media.ErrInvalidQuery):
+		writeProblem(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, media.ErrNotFound):
 		writeProblem(w, http.StatusNotFound, "not_found", "Not found.")
 	case errors.Is(err, media.ErrNotReady):

@@ -210,7 +210,7 @@ func TestEverythingButThePublicRoutesNeedsAToken(t *testing.T) {
 	}
 
 	// With a token, the same unknown route is a plain 404, not a 401.
-	if rec := call(t, h, "GET", "/api/v1/media", token, ""); rec.Code != http.StatusNotFound {
+	if rec := call(t, h, "GET", "/api/v1/anything/at/all", token, ""); rec.Code != http.StatusNotFound {
 		t.Errorf("authenticated unknown route = %d, want 404", rec.Code)
 	}
 

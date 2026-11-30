@@ -48,6 +48,7 @@ func NewHandler(info Info, svc *auth.Service, lib *media.Library, log *slog.Logg
 	mux.Handle("POST /api/v1/auth/logout", a.private(a.logout))
 	mux.Handle("GET /api/v1/auth/sessions", a.private(a.listSessions))
 	mux.Handle("DELETE /api/v1/auth/sessions/{id}", a.private(a.revokeSession))
+	mux.Handle("GET /api/v1/media", a.private(a.listMedia))
 	mux.Handle("POST /api/v1/media", a.private(a.upload))
 	mux.Handle("POST /api/v1/media/exists", a.private(a.exists))
 	mux.Handle("GET /api/v1/media/{id}", a.private(a.getMedia))

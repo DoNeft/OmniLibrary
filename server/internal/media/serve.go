@@ -9,26 +9,38 @@ import (
 	"time"
 )
 
-// Get returns what the app is told about one media of the user.
-func (l *Library) Get(userID, id string) (Media, error) {
+// mediaColumns are the columns scanMedia reads.
+const mediaColumns = `id, kind, mime, original_name, size_bytes, sha256, status, is_favorite,
+	width, height, duration_ms, sort_date, thumbs_at`
+
+// scanMedia reads one row of mediaColumns, followed by the extra values.
+func scanMedia(row interface{ Scan(...any) error }, extra ...any) (Media, error) {
 	var m Media
 	var width, height, duration, thumbVersion sql.NullInt64
 	var sha sql.NullString
 	var sortDate int64
-	err := l.db.QueryRow(`SELECT id, kind, mime, original_name, size_bytes, sha256, status,
-			width, height, duration_ms, sort_date, thumbs_at
-		FROM media WHERE id = ? AND user_id = ? AND status <> 'excluded'`, id, userID).
-		Scan(&m.ID, &m.Kind, &m.Mime, &m.OriginalName, &m.SizeBytes, &sha, &m.Status,
-			&width, &height, &duration, &sortDate, &thumbVersion)
+	dest := append([]any{&m.ID, &m.Kind, &m.Mime, &m.OriginalName, &m.SizeBytes, &sha, &m.Status, &m.Favorite,
+		&width, &height, &duration, &sortDate, &thumbVersion}, extra...)
+	if err := row.Scan(dest...); err != nil {
+		return Media{}, err
+	}
+	m.SHA256, m.SortDate = sha.String, time.Unix(sortDate, 0)
+	m.Width, m.Height = int(width.Int64), int(height.Int64)
+	m.DurationMS, m.ThumbVersion = duration.Int64, thumbVersion.Int64
+	return m, nil
+}
+
+// Get returns what the app is told about one media of the user, in the trash
+// or not: the trash screen shows previews and the viewer opens them.
+func (l *Library) Get(userID, id string) (Media, error) {
+	m, err := scanMedia(l.db.QueryRow(`SELECT `+mediaColumns+`
+		FROM media WHERE id = ? AND user_id = ? AND status <> 'excluded'`, id, userID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Media{}, ErrNotFound
 	}
 	if err != nil {
 		return Media{}, fmt.Errorf("read media: %w", err)
 	}
-	m.SHA256, m.SortDate = sha.String, time.Unix(sortDate, 0)
-	m.Width, m.Height = int(width.Int64), int(height.Int64)
-	m.DurationMS, m.ThumbVersion = duration.Int64, thumbVersion.Int64
 	return m, nil
 }
 

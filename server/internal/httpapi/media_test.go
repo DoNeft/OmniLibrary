@@ -62,6 +62,7 @@ func TestMediaRoutesNeedASession(t *testing.T) {
 	h, _, _ := configuredEnv(t)
 	for _, r := range []struct{ method, path string }{
 		{"POST", "/api/v1/media"},
+		{"GET", "/api/v1/media"},
 		{"POST", "/api/v1/media/exists"},
 		{"GET", "/api/v1/sources"},
 		{"POST", "/api/v1/sources"},
