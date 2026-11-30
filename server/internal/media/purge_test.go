@@ -221,8 +221,14 @@ func TestAJobStillRunningCannotChangeAnExcludedMedia(t *testing.T) {
 	if err := lib.setStatus(id, "missing"); err != nil {
 		t.Fatal(err)
 	}
+	if err := lib.probe(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
 	if err := lib.renderThumbs(t.Context(), id); err != nil {
 		t.Fatal(err)
+	}
+	if n := query[int](t, db, `SELECT COUNT(*) FROM jobs WHERE media_id = ?`, id); n != 0 {
+		t.Errorf("%d jobs were queued for an excluded media", n)
 	}
 	if st := query[string](t, db, `SELECT status FROM media WHERE id = ?`, id); st != "excluded" {
 		t.Errorf("status %q, want excluded", st)

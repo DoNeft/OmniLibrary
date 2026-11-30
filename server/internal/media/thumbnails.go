@@ -85,11 +85,13 @@ func (l *Library) probe(ctx context.Context, id string) error {
 	}
 	defer tx.Rollback()
 	// sort_date: the shooting date, else the date of the file, else the day it was added.
-	_, err = tx.Exec(`UPDATE media SET width = ?1, height = ?2, duration_ms = ?3, taken_at = ?4,
-			sort_date = COALESCE(?4, file_mtime, added_at) WHERE id = ?5`,
+	res, err := tx.Exec(`UPDATE media SET width = ?1, height = ?2, duration_ms = ?3, taken_at = ?4,
+			sort_date = COALESCE(?4, file_mtime, added_at) WHERE id = ?5 AND status <> 'excluded'`,
 		info.Width, info.Height, duration, taken, id)
 	if err == nil {
-		err = jobs.Enqueue(tx, "thumbs", id, "")
+		if changed, _ := res.RowsAffected(); changed > 0 { // none: purged while we were probing
+			err = jobs.Enqueue(tx, "thumbs", id, "")
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("record probe: %w", err)
