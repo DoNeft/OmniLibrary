@@ -14,11 +14,12 @@ const (
 // Random returns count media starting at offset in a shuffled order that only
 // the seed decides: asking again with the same seed continues the same order,
 // so a slideshow shows every media once per cycle and can go back. total is
-// the length of the cycle. The filters are those of List; only media that are
-// ready are offered, because a slideshow needs their previews.
+// the length of the cycle. The filters are those of List, except that the
+// trash and the duplicates are never offered; only media that are ready are,
+// because a slideshow needs their previews.
 //
 // The order is made by shuffling all the ids, which costs a pass over the
-// matching rows: measured in the performance pass (section 10).
+// matching rows, kept short by a covering index (65 ms for 100 000 media).
 func (l *Library) Random(userID string, p ListParams, seed int64, offset, count int) ([]Media, int, error) {
 	if offset < 0 {
 		return nil, 0, invalid("offset must not be negative")
@@ -27,11 +28,16 @@ func (l *Library) Random(userID string, p ListParams, seed int64, offset, count 
 		count = defaultRandomCount
 	}
 	count = min(count, maxRandomCount)
+	p.Trash, p.Duplicates = false, false
 	where, args, err := listFilters(userID, p)
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := l.db.Query(`SELECT id FROM media WHERE `+strings.Join(append(where, "status = 'ready'"), " AND ")+
+	// INDEXED BY: without statistics, which the server never gathers, SQLite
+	// would read the table rows instead. It is safe because the query always
+	// implies the condition of the partial index.
+	rows, err := l.db.Query(`SELECT id FROM media INDEXED BY media_slideshow WHERE `+
+		strings.Join(append(where, "status = 'ready'"), " AND ")+
 		` ORDER BY id`, args...) // sorted, so that the same library always shuffles the same way
 	if err != nil {
 		return nil, 0, fmt.Errorf("list media for the slideshow: %w", err)
@@ -67,9 +73,11 @@ func (l *Library) Random(userID string, p ListParams, seed int64, offset, count 
 	return items, len(ids), nil
 }
 
-// mediaByID reads several media of a user at once.
+// mediaByID reads several media of a user at once. The "+" in front of user_id
+// makes SQLite look the ids up, instead of walking through all the media of the
+// user to find them, as it does when it has no statistics.
 func (l *Library) mediaByID(userID string, ids []string) (map[string]Media, error) {
-	rows, err := l.db.Query(`SELECT `+mediaColumns+` FROM media WHERE user_id = ? AND id IN (`+placeholders(len(ids))+`)`,
+	rows, err := l.db.Query(`SELECT `+mediaColumns+` FROM media WHERE +user_id = ? AND id IN (`+placeholders(len(ids))+`)`,
 		append([]any{userID}, anys(ids)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("read media: %w", err)

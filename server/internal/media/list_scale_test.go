@@ -65,9 +65,7 @@ func fillLibrary(t testing.TB, db *sql.DB, n int) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`ANALYZE`); err != nil { // what a server running for a while has
-		t.Fatal(err)
-	}
+	// No ANALYZE: the server never runs it, so SQLite plans with its defaults.
 }
 
 func plan(t testing.TB, db *sql.DB, q pageQuery) string {
