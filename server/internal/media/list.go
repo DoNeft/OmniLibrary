@@ -65,49 +65,14 @@ func invalid(format string, args ...any) error {
 // on the last page. The pages follow a cursor and never an offset, so that
 // reading deep into a large library costs as much as reading its start.
 func (l *Library) List(userID string, p ListParams) ([]Media, string, error) {
-	if p.Sort == "" {
-		p.Sort = "taken"
-	}
-	key, ok := sorts[p.Sort]
-	if !ok {
-		return nil, "", invalid("unknown sort")
-	}
-	desc := key.desc
-	switch p.Order {
-	case "":
-	case "asc", "desc":
-		desc = p.Order == "desc"
-	default:
-		return nil, "", invalid("unknown order")
-	}
-	if p.Limit <= 0 {
-		p.Limit = defaultListLimit
-	}
-	p.Limit = min(p.Limit, maxListLimit)
-
-	where, args, err := listFilters(userID, p)
+	q, err := listQuery(userID, p)
 	if err != nil {
 		return nil, "", err
 	}
-	dir, after := "ASC", ">"
-	if desc {
-		dir, after = "DESC", "<"
-	}
-	if p.Cursor != "" {
-		c, err := decodeCursor(p.Cursor)
-		if err != nil || c.Sort != p.Sort || c.Desc != desc {
-			return nil, "", invalid("the cursor does not belong to this sort")
-		}
-		var last any = c.Num
-		if key.text {
-			last = c.Text
-		}
-		where = append(where, "("+key.column+", id) "+after+" (?, ?)")
-		args = append(args, last, c.ID)
-	}
+	p.Sort, p.Limit = q.sort, q.limit
+	desc := q.desc
 
-	rows, err := l.db.Query(`SELECT `+mediaColumns+`, `+key.column+` FROM media WHERE `+strings.Join(where, " AND ")+
-		` ORDER BY `+key.column+` `+dir+`, id `+dir+` LIMIT ?`, append(args, p.Limit+1)...)
+	rows, err := l.db.Query(q.sql, q.args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list media: %w", err)
 	}
@@ -138,6 +103,65 @@ func (l *Library) List(userID string, p ListParams) ([]Media, string, error) {
 	}
 	raw, _ := json.Marshal(c) // a struct of strings and numbers always encodes
 	return items[:p.Limit], base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// pageQuery is the SQL of one page, with what List needs to build the cursor.
+type pageQuery struct {
+	sql   string
+	args  []any
+	sort  string
+	desc  bool
+	limit int
+}
+
+// listQuery validates the parameters and builds the query of a page. It asks
+// for one item more than the limit, to know whether there is a next page.
+func listQuery(userID string, p ListParams) (pageQuery, error) {
+	if p.Sort == "" {
+		p.Sort = "taken"
+	}
+	key, ok := sorts[p.Sort]
+	if !ok {
+		return pageQuery{}, invalid("unknown sort")
+	}
+	desc := key.desc
+	switch p.Order {
+	case "":
+	case "asc", "desc":
+		desc = p.Order == "desc"
+	default:
+		return pageQuery{}, invalid("unknown order")
+	}
+	if p.Limit <= 0 {
+		p.Limit = defaultListLimit
+	}
+	p.Limit = min(p.Limit, maxListLimit)
+
+	where, args, err := listFilters(userID, p)
+	if err != nil {
+		return pageQuery{}, err
+	}
+	dir, after := "ASC", ">"
+	if desc {
+		dir, after = "DESC", "<"
+	}
+	if p.Cursor != "" {
+		c, err := decodeCursor(p.Cursor)
+		if err != nil || c.Sort != p.Sort || c.Desc != desc {
+			return pageQuery{}, invalid("the cursor does not belong to this sort")
+		}
+		var last any = c.Num
+		if key.text {
+			last = c.Text
+		}
+		where = append(where, "("+key.column+", id) "+after+" (?, ?)")
+		args = append(args, last, c.ID)
+	}
+	return pageQuery{
+		sql: `SELECT ` + mediaColumns + `, ` + key.column + ` FROM media WHERE ` + strings.Join(where, " AND ") +
+			` ORDER BY ` + key.column + ` ` + dir + `, id ` + dir + ` LIMIT ?`,
+		args: append(args, p.Limit+1), sort: p.Sort, desc: desc, limit: p.Limit,
+	}, nil
 }
 
 func decodeCursor(s string) (c cursor, err error) {
@@ -178,22 +202,25 @@ func listFilters(userID string, p ListParams) (where []string, args []any, err e
 	if len(p.Tags)+len(p.NotTags)+len(p.AnyTags) > maxListTags {
 		return nil, nil, invalid("too many tags")
 	}
-	const hasTag = `EXISTS (SELECT 1 FROM media_tags WHERE media_id = media.id AND tag_id `
+	// "+id" keeps SQLite from looking media up by id. Left alone it picks, for
+	// a tag it knows little about, either a walk through the whole sorted index
+	// (0.9 s for a tag on 100 of 100 000 media) or a sort of every tagged media
+	// (87 ms for 30 000); with the "+" the walk is prefiltered by the subquery
+	// and costs 20 to 45 ms in both cases.
 	for _, t := range p.Tags {
-		where, args = append(where, hasTag+`= ?)`), append(args, t)
+		where, args = append(where, `+id IN (SELECT media_id FROM media_tags WHERE tag_id = ?)`), append(args, t)
 	}
 	for _, t := range p.NotTags {
-		where, args = append(where, "NOT "+hasTag+`= ?)`), append(args, t)
+		where, args = append(where, `NOT EXISTS (SELECT 1 FROM media_tags WHERE media_id = media.id AND tag_id = ?)`), append(args, t)
 	}
 	if len(p.AnyTags) > 0 {
-		where = append(where, hasTag+`IN (?`+strings.Repeat(",?", len(p.AnyTags)-1)+`))`)
+		where = append(where, `+id IN (SELECT media_id FROM media_tags WHERE tag_id IN (`+placeholders(len(p.AnyTags))+`))`)
 		for _, t := range p.AnyTags {
 			args = append(args, t)
 		}
 	}
 	if p.Album != "" {
-		where = append(where, `EXISTS (SELECT 1 FROM album_media WHERE media_id = media.id AND album_id = ?)`)
-		args = append(args, p.Album)
+		where, args = append(where, `+id IN (SELECT media_id FROM album_media WHERE album_id = ?)`), append(args, p.Album)
 	}
 	return where, args, nil
 }

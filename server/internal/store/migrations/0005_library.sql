@@ -40,3 +40,8 @@ CREATE INDEX media_by_taken ON media(user_id, deleted_at, sort_date, id);
 CREATE INDEX media_by_added ON media(user_id, deleted_at, added_at, id);
 CREATE INDEX media_by_name  ON media(user_id, deleted_at, original_name COLLATE NOCASE, id);
 CREATE INDEX media_by_size  ON media(user_id, deleted_at, size_bytes, id);
+
+-- What a slideshow may show, as a covering index: Random reads every id of
+-- this set to shuffle it, and must not visit the table for each one.
+CREATE INDEX media_slideshow ON media(user_id, id)
+    WHERE status = 'ready' AND deleted_at IS NULL AND duplicate_of IS NULL;
