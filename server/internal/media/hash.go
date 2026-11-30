@@ -36,12 +36,15 @@ func (l *Library) hash(ctx context.Context, mediaID string) error {
 	defer tx.Rollback()
 	// One statement: of two identical files hashed at the same time, the
 	// second one sees the first.
-	_, err = tx.Exec(`UPDATE media SET sha256 = ?1, duplicate_of = (
+	res, err := tx.Exec(`UPDATE media SET sha256 = ?1, duplicate_of = (
 			SELECT o.id FROM media o
 			WHERE o.user_id = media.user_id AND o.sha256 = ?1 AND o.duplicate_of IS NULL AND o.id <> media.id
-		) WHERE id = ?2`, sum, mediaID)
-	if err == nil { // duplicates get their previews too: the Duplicates screen shows them
-		err = jobs.Enqueue(tx, "probe", mediaID, "")
+		) WHERE id = ?2 AND status <> 'excluded'`, sum, mediaID)
+	if err == nil {
+		if changed, _ := res.RowsAffected(); changed > 0 { // none: purged while we were reading
+			// duplicates get their previews too: the Duplicates screen shows them
+			err = jobs.Enqueue(tx, "probe", mediaID, "")
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("record hash: %w", err)
@@ -50,7 +53,7 @@ func (l *Library) hash(ctx context.Context, mediaID string) error {
 }
 
 func (l *Library) setStatus(mediaID, status string) error {
-	if _, err := l.db.Exec(`UPDATE media SET status = ? WHERE id = ?`, status, mediaID); err != nil {
+	if _, err := l.db.Exec(`UPDATE media SET status = ? WHERE id = ? AND status <> 'excluded'`, status, mediaID); err != nil {
 		return fmt.Errorf("set status: %w", err)
 	}
 	return nil

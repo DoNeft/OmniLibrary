@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -30,7 +31,12 @@ var (
 )
 
 // DuplicateError reports that the library already holds the same content.
-type DuplicateError struct{ ID string }
+// Restored is set when the original was in the trash and has just been taken
+// out: whoever sends a file again wants it, so the upload brings it back.
+type DuplicateError struct {
+	ID       string
+	Restored bool
+}
 
 func (e *DuplicateError) Error() string { return "already in the library as " + e.ID }
 
@@ -40,8 +46,8 @@ type Library struct {
 	db        *sql.DB
 	log       *slog.Logger
 	dataDir   string
-	maxUpload int64
-	thumbs    Thumbnailer // nil without ffmpeg
+	maxUpload atomic.Int64 // read by every upload, changed by SetSettings
+	thumbs    Thumbnailer  // nil without ffmpeg
 }
 
 // Media is what the app is told about a stored file.
@@ -53,6 +59,8 @@ type Media struct {
 	SizeBytes    int64
 	SHA256       string
 	Status       string
+	Favorite     bool
+	DuplicateOf  string // the id of the original, for a copy
 	// Known once the media has been probed; zero before.
 	Width, Height int
 	DurationMS    int64
@@ -76,11 +84,17 @@ func New(db *sql.DB, dataDir string, log *slog.Logger, t Thumbnailer) (*Library,
 			return nil, fmt.Errorf("create %s folder: %w", filepath.Base(d), err)
 		}
 	}
-	return &Library{db: db, log: log, dataDir: dataDir, maxUpload: defaultMaxUpload, thumbs: t}, nil
+	l := &Library{db: db, log: log, dataDir: dataDir, thumbs: t}
+	s, err := l.Settings()
+	if err != nil {
+		return nil, err
+	}
+	l.maxUpload.Store(s.MaxUploadBytes)
+	return l, nil
 }
 
 // MaxUpload is the largest file Upload accepts, in bytes.
-func (l *Library) MaxUpload() int64 { return l.maxUpload }
+func (l *Library) MaxUpload() int64 { return l.maxUpload.Load() }
 
 // Upload reads r once: the type is sniffed from the first bytes, the SHA-256
 // is computed while the file is written to a temporary file, and the file
@@ -90,7 +104,7 @@ func (l *Library) MaxUpload() int64 { return l.maxUpload }
 // row inserted after, so a crash leaves at worst an unreferenced file, never
 // a row without its file.
 func (l *Library) Upload(userID, name string, r io.Reader) (Media, error) {
-	limited := &io.LimitedReader{R: r, N: l.maxUpload + 1}
+	limited := &io.LimitedReader{R: r, N: l.MaxUpload() + 1}
 	head := make([]byte, HeadSize)
 	n, err := io.ReadFull(limited, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
@@ -173,7 +187,15 @@ func (l *Library) insertUpload(userID, rel string, m Media) error {
 		if err != nil {
 			return fmt.Errorf("find the duplicate: %w", err)
 		}
-		return &DuplicateError{ID: existing}
+		res, err := tx.Exec(`UPDATE media SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL`, existing)
+		if err != nil {
+			return fmt.Errorf("restore the duplicate: %w", err)
+		}
+		restored, _ := res.RowsAffected()
+		if err := tx.Commit(); err != nil { // the restoration is a result, not a failure
+			return fmt.Errorf("restore the duplicate: %w", err)
+		}
+		return &DuplicateError{ID: existing, Restored: restored > 0}
 	}
 	if err := jobs.Enqueue(tx, "probe", m.ID, ""); err != nil {
 		return err
@@ -181,10 +203,17 @@ func (l *Library) insertUpload(userID, rel string, m Media) error {
 	return tx.Commit()
 }
 
-// Exists tells which of the hashes the library already holds, with the id of
-// the media: the import uses it to send only what is new.
-func (l *Library) Exists(userID string, hashes []string) (map[string]string, error) {
-	found := map[string]string{}
+// Present is a media the library holds. InTrash tells the import that the
+// content is there but deleted: the app restores it instead of sending it again.
+type Present struct {
+	ID      string
+	InTrash bool
+}
+
+// Exists tells which of the hashes the library already holds, with the media:
+// the import uses it to send only what is new.
+func (l *Library) Exists(userID string, hashes []string) (map[string]Present, error) {
+	found := map[string]Present{}
 	if len(hashes) == 0 {
 		return found, nil
 	}
@@ -192,18 +221,19 @@ func (l *Library) Exists(userID string, hashes []string) (map[string]string, err
 	for _, h := range hashes {
 		args = append(args, h)
 	}
-	rows, err := l.db.Query(`SELECT sha256, id FROM media
-		WHERE user_id = ? AND duplicate_of IS NULL AND sha256 IN (?`+strings.Repeat(",?", len(hashes)-1)+`)`, args...)
+	rows, err := l.db.Query(`SELECT sha256, id, deleted_at IS NOT NULL FROM media
+		WHERE user_id = ? AND duplicate_of IS NULL AND sha256 IN (`+placeholders(len(hashes))+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("look up hashes: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var hash, id string
-		if err := rows.Scan(&hash, &id); err != nil {
+		var hash string
+		var p Present
+		if err := rows.Scan(&hash, &p.ID, &p.InTrash); err != nil {
 			return nil, fmt.Errorf("read hash: %w", err)
 		}
-		found[hash] = id
+		found[hash] = p
 	}
 	return found, rows.Err()
 }

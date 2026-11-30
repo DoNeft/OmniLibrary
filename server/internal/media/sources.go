@@ -194,3 +194,26 @@ func (l *Library) ScanSource(userID, id string) error {
 	}
 	return jobs.Enqueue(l.db, "scan", "", id)
 }
+
+// SetAllowDiskDelete says whether purging a media of the source also deletes
+// its file from the folder. It is off when a source is added: the server
+// otherwise never writes to a source.
+func (l *Library) SetAllowDiskDelete(userID, id string, allow bool) (Source, error) {
+	res, err := l.db.Exec(`UPDATE sources SET allow_disk_delete = ? WHERE id = ? AND user_id = ?`, allow, id, userID)
+	if err != nil {
+		return Source{}, fmt.Errorf("update source: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Source{}, ErrNotFound
+	}
+	list, err := l.Sources(userID)
+	if err != nil {
+		return Source{}, err
+	}
+	for _, s := range list {
+		if s.ID == id {
+			return s, nil
+		}
+	}
+	return Source{}, ErrNotFound
+}

@@ -62,6 +62,7 @@ func TestMediaRoutesNeedASession(t *testing.T) {
 	h, _, _ := configuredEnv(t)
 	for _, r := range []struct{ method, path string }{
 		{"POST", "/api/v1/media"},
+		{"GET", "/api/v1/media"},
 		{"POST", "/api/v1/media/exists"},
 		{"GET", "/api/v1/sources"},
 		{"POST", "/api/v1/sources"},
@@ -235,6 +236,16 @@ func TestSourcesLifecycle(t *testing.T) {
 		t.Errorf("list: %d %s", rec.Code, rec.Body)
 	}
 
+	rec = call(t, h, "PATCH", "/api/v1/sources/"+src.ID, token, `{"allow_disk_delete":true}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"allow_disk_delete":true`) {
+		t.Errorf("allow deleting: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(t, h, "PATCH", "/api/v1/sources/"+src.ID, token, `{}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a patch with nothing to change: %d, want 400", rec.Code)
+	}
+	if rec := call(t, h, "PATCH", "/api/v1/sources/nothing", token, `{"allow_disk_delete":true}`); rec.Code != http.StatusNotFound {
+		t.Errorf("patch of an unknown source: %d, want 404", rec.Code)
+	}
 	if rec := call(t, h, "POST", "/api/v1/sources/"+src.ID+"/scan", token, ""); rec.Code != http.StatusAccepted {
 		t.Errorf("scan: %d %s", rec.Code, rec.Body)
 	}
@@ -277,6 +288,7 @@ func TestSourcesAreForAdministrators(t *testing.T) {
 	for _, r := range []struct{ method, path, body string }{
 		{"GET", "/api/v1/sources", ""},
 		{"POST", "/api/v1/sources", fmt.Sprintf(`{"path":%q}`, t.TempDir())},
+		{"PATCH", "/api/v1/sources/x", `{"allow_disk_delete":true}`},
 		{"DELETE", "/api/v1/sources/x", ""},
 		{"POST", "/api/v1/sources/x/scan", ""},
 	} {

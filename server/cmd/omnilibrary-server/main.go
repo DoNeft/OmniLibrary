@@ -99,12 +99,16 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// Whatever ends run, the workers are stopped and awaited before the
 	// database is closed.
 	ctx, stop := context.WithCancel(ctx)
-	workersDone := make(chan struct{})
+	workersDone, purgeDone := make(chan struct{}), make(chan struct{})
 	go func() {
 		jobs.New(db, log, lib.Handlers()).Run(ctx, max(1, runtime.NumCPU()-1))
 		close(workersDone)
 	}()
-	defer func() { stop(); <-workersDone }()
+	go func() {
+		lib.RunTrashPurge(ctx)
+		close(purgeDone)
+	}()
+	defer func() { stop(); <-workersDone; <-purgeDone }()
 
 	info := httpapi.Info{Name: "OmniLibrary", Version: version, Fingerprint: fingerprint}
 	handler := httpapi.Logging(log, httpapi.NewHandler(info, accounts, lib, log))

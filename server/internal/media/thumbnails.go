@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"time"
 
@@ -85,11 +86,13 @@ func (l *Library) probe(ctx context.Context, id string) error {
 	}
 	defer tx.Rollback()
 	// sort_date: the shooting date, else the date of the file, else the day it was added.
-	_, err = tx.Exec(`UPDATE media SET width = ?1, height = ?2, duration_ms = ?3, taken_at = ?4,
-			sort_date = COALESCE(?4, file_mtime, added_at) WHERE id = ?5`,
+	res, err := tx.Exec(`UPDATE media SET width = ?1, height = ?2, duration_ms = ?3, taken_at = ?4,
+			sort_date = COALESCE(?4, file_mtime, added_at) WHERE id = ?5 AND status <> 'excluded'`,
 		info.Width, info.Height, duration, taken, id)
 	if err == nil {
-		err = jobs.Enqueue(tx, "thumbs", id, "")
+		if changed, _ := res.RowsAffected(); changed > 0 { // none: purged while we were probing
+			err = jobs.Enqueue(tx, "thumbs", id, "")
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("record probe: %w", err)
@@ -148,7 +151,7 @@ func (l *Library) renderThumbs(ctx context.Context, id string) error {
 			return fmt.Errorf("store %s: %w", name, err)
 		}
 	}
-	_, err = l.db.Exec(`UPDATE media SET status = 'ready', thumbs_at = ? WHERE id = ?`, time.Now().Unix(), id)
+	_, err = l.db.Exec(`UPDATE media SET status = 'ready', thumbs_at = ? WHERE id = ? AND status <> 'excluded'`, time.Now().Unix(), id)
 	if err != nil {
 		return fmt.Errorf("mark media ready: %w", err)
 	}
@@ -172,26 +175,52 @@ func (l *Library) giveUp(ctx context.Context, id, step string, cause error) erro
 // errors are ErrNotFound (no such media), fs.ErrNotExist (file gone) and
 // ErrOutside (a link now leads away from the folder).
 func (l *Library) locate(id string) (string, error) {
-	var origin, rel string
+	root, rel, err := l.folderOf(id)
+	if err != nil {
+		return "", err
+	}
+	return resolveUnder(root, rel)
+}
+
+// entryPath is where the media itself is listed in its folder. It differs from
+// locate for a link inside a source: locate follows the link to its target,
+// while the entry is the link, which is what deleting "the file" must remove.
+// The folder that holds the entry is resolved and checked as usual.
+func (l *Library) entryPath(id string) (string, error) {
+	root, rel, err := l.folderOf(id)
+	if err != nil {
+		return "", err
+	}
+	dir, err := resolveUnder(root, path.Dir(rel))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, path.Base(rel)), nil
+}
+
+// folderOf returns the media folder (managed library or source), with its
+// symbolic links resolved, and the path of the media under it.
+func (l *Library) folderOf(id string) (root, rel string, err error) {
+	var origin string
 	var sourcePath sql.NullString
-	err := l.db.QueryRow(`SELECT m.origin, m.rel_path, s.path FROM media m
+	err = l.db.QueryRow(`SELECT m.origin, m.rel_path, s.path FROM media m
 		LEFT JOIN sources s ON s.id = m.source_id WHERE m.id = ?`, id).Scan(&origin, &rel, &sourcePath)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+		return "", "", ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("find file: %w", err)
+		return "", "", fmt.Errorf("find file: %w", err)
 	}
 	folder := filepath.Join(l.dataDir, "library")
 	if origin == "external" {
 		folder = sourcePath.String
 	}
-	root, err := filepath.EvalSymlinks(folder)
+	root, err = filepath.EvalSymlinks(folder)
 	if err != nil {
 		// Not wrapped: a vanished folder must not read as a vanished file.
-		return "", fmt.Errorf("media folder unavailable: %v", stripPath(err))
+		return "", "", fmt.Errorf("media folder unavailable: %v", stripPath(err))
 	}
-	return resolveUnder(root, rel)
+	return root, rel, nil
 }
 
 // locateOrMark is locate for the jobs: a media that is gone ends the job, and
