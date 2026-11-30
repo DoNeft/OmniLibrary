@@ -230,7 +230,7 @@ func TestExists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[m.SHA256] != m.ID {
+	if len(got) != 1 || got[m.SHA256] != (Present{ID: m.ID}) {
 		t.Errorf("Exists = %v, want only %s", got, m.SHA256)
 	}
 	if got, _ := lib.Exists("someone else", []string{m.SHA256}); len(got) != 0 {

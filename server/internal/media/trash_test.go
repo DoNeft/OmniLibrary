@@ -1,6 +1,8 @@
 package media
 
 import (
+	"bytes"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -58,6 +60,30 @@ func TestFavoriteTrashAndRestoreAreIdempotentAndStayWithTheUser(t *testing.T) {
 	db.QueryRow(`SELECT is_favorite OR deleted_at IS NOT NULL FROM media WHERE id = 'x'`).Scan(&excluded)
 	if otherFav || otherTrashed || excluded {
 		t.Errorf("another user's media or an excluded one was changed: %v %v %v", otherFav, otherTrashed, excluded)
+	}
+}
+
+func TestUploadingTheContentOfATrashedMediaRestoresIt(t *testing.T) {
+	lib, _, _ := newLibrary(t)
+	m := upload(t, lib, pngFile(1))
+	lib.Trash("u", []string{m.ID})
+
+	found, err := lib.Exists("u", []string{m.SHA256})
+	if err != nil || found[m.SHA256] != (Present{ID: m.ID, InTrash: true}) {
+		t.Fatalf("Exists = %v, %v; want the media, in the trash", found, err)
+	}
+	for round, wantRestored := range []bool{true, false} { // the second upload has nothing left to restore
+		_, err := lib.Upload("u", "again.png", bytes.NewReader(pngFile(1)))
+		var dup *DuplicateError
+		if !errors.As(err, &dup) || dup.ID != m.ID || dup.Restored != wantRestored {
+			t.Fatalf("upload %d: %v, want a duplicate of %s with restored = %v", round, err, m.ID, wantRestored)
+		}
+	}
+	if got := listIDs(t, lib, ListParams{}); !slices.Equal(got, []string{m.ID}) {
+		t.Errorf("the library shows %v, want the restored media", got)
+	}
+	if found, _ := lib.Exists("u", []string{m.SHA256}); found[m.SHA256].InTrash {
+		t.Error("Exists still says it is in the trash")
 	}
 }
 

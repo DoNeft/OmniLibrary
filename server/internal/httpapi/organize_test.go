@@ -108,6 +108,28 @@ func TestBatchActions(t *testing.T) {
 	}
 }
 
+func TestAMediaInTheTrashIsReportedByExistsAndRestoredByAnUpload(t *testing.T) {
+	h, token, _ := configuredEnv(t)
+	id := uploadID(t, h, token, pngFile(1))
+	send(t, h, "DELETE", "/api/v1/media/"+id, token, "")
+
+	_, body := send(t, h, "POST", "/api/v1/media/exists", token, `{"hashes":["`+sha(pngFile(1))+`"]}`)
+	if !strings.Contains(body, `"in_trash":true`) {
+		t.Errorf("exists = %s, want in_trash", body)
+	}
+	rec := upload(t, h, token, "again.png", pngFile(1))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"restored":true`) ||
+		!strings.Contains(rec.Body.String(), id) {
+		t.Fatalf("upload = %d %s, want a 409 naming %s as restored", rec.Code, rec.Body, id)
+	}
+	if got := ids(list(t, h, token, "")); len(got) != 1 || got[0] != id {
+		t.Errorf("library = %v, want the restored media", got)
+	}
+	if rec := upload(t, h, token, "again.png", pngFile(1)); strings.Contains(rec.Body.String(), `"restored":true`) {
+		t.Errorf("a second upload restored again: %s", rec.Body)
+	}
+}
+
 func TestEmptyTheTrash(t *testing.T) {
 	h, token, _ := configuredEnv(t)
 	gone, kept := uploadID(t, h, token, pngFile(1)), uploadID(t, h, token, pngFile(2))

@@ -128,10 +128,11 @@ func (a *api) exists(w http.ResponseWriter, r *http.Request, sess auth.Session) 
 	type item struct {
 		SHA256  string `json:"sha256"`
 		MediaID string `json:"media_id"`
+		InTrash bool   `json:"in_trash"`
 	}
 	items := make([]item, 0, len(found)) // [] rather than null when empty
-	for hash, id := range found {
-		items = append(items, item{hash, id})
+	for hash, p := range found {
+		items = append(items, item{hash, p.ID, p.InTrash})
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Items []item `json:"items"`
@@ -266,8 +267,9 @@ func (a *api) writeMediaError(w http.ResponseWriter, err error) {
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &dup):
-		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]string{
-			"code": "duplicate", "message": "This file is already in the library.", "media_id": dup.ID}})
+		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{
+			"code": "duplicate", "message": "This file is already in the library.", "media_id": dup.ID,
+			"restored": dup.Restored}})
 	case errors.Is(err, media.ErrUnsupported):
 		writeProblem(w, http.StatusUnsupportedMediaType, "unsupported_type", "This type of file is not supported.")
 	case errors.Is(err, media.ErrTooLarge), errors.As(err, &tooBig):
