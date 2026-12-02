@@ -32,7 +32,8 @@ Serveur, depuis `server/` :
 Appli, depuis `app/` :
 - Contrôles : `flutter pub get`, `flutter analyze`, `flutter test`
 - Lancer : `flutter run -d windows` ou `flutter run -d <id de l'émulateur>`
-- Builds de contrôle : `flutter build windows --debug`, `flutter build apk --debug`
+- Builds de contrôle : `flutter build windows --debug`, `flutter build apk --debug`. Windows exige le composant Visual Studio « C++ ATL » (`flutter_secure_storage_windows`)
+- Traductions : sources dans `app/lib/l10n/app_*.arb` ; le code `app_localizations*.dart` est généré par `flutter pub get` et non versionné : lance-le avant `flutter analyze`
 
 La CI (`.github/workflows/ci.yml`) rejoue les contrôles ci-dessus à chaque PR, avec Go 1.27 (lu dans `server/go.mod`) et Flutter 3.50.1 (épinglé dans le workflow). Garde les deux versions alignées avec celles de ta machine.
 
