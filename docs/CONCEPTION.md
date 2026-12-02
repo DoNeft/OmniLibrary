@@ -448,7 +448,7 @@ Les réponses de l'utilisateur du 2026-11-29 ont tranché toutes les questions d
     - **Assistant de première configuration** : code et compte seulement. Le choix du mode Privé/Internet, le guide Tailscale/WireGuard et les dossiers externes viennent avec les réglages serveur qui leur correspondent (à placer dans un jalon ultérieur : à décider).
     - « Héberger ici » est affiché, désactivé, sur Windows : le serveur embarqué est livré en M13.
     - **Dépendances ajoutées** : `flutter_riverpod` (décision de départ), `flutter_secure_storage` (Keystore, DPAPI), `intl` et `flutter_localizations` (fichiers `.arb`), `crypto` (SHA-256). Le code des traductions est généré par `flutter pub get` et n'est pas versionné.
-    - **Prérequis Windows** : `flutter_secure_storage_windows` compile avec ATL ; le composant Visual Studio « C++ ATL pour les derniers outils de build » doit être installé (le runner GitHub l'a déjà).
+    - **Prérequis Windows** : `flutter_secure_storage_windows` compile avec ATL ; le composant Visual Studio « C++ ATL pour les derniers outils de build » doit être installé.
 
 ## 16. Questions ouvertes
 
