@@ -1,0 +1,52 @@
+{
+  "@@locale": "en",
+  "hostHere": "Host here",
+  "hostHereUnavailable": "Not available yet",
+  "connectToServer": "Connect to a server",
+  "serverAddress": "Server address",
+  "continueAction": "Continue",
+  "cancel": "Cancel",
+  "invalidAddress": "This address is not valid.",
+  "confirmServerTitle": "Confirm the server",
+  "confirmServerBody": "This server uses its own certificate. Compare this fingerprint with the one the server's owner gave you.",
+  "trustServer": "Trust this server",
+  "setupTitle": "First setup",
+  "setupCode": "Setup code",
+  "setupCodeHelp": "Shown in the server's console at its first start.",
+  "accountName": "Name",
+  "password": "Password",
+  "createAccount": "Create the account",
+  "signIn": "Sign in",
+  "networkError": "The server cannot be reached.",
+  "certificateError": "The server's certificate is not the expected one.",
+  "invalidCredentials": "Wrong name or password.",
+  "tooManyAttempts": "Too many attempts. Try again later.",
+  "invalidSetupCode": "The setup code is not valid.",
+  "setupDone": "This server is already set up. Sign in instead.",
+  "genericError": "Something went wrong.",
+  "library": "Library",
+  "settings": "Settings",
+  "noMedia": "No media.",
+  "theme": "Theme",
+  "themeSystem": "System",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "language": "Language",
+  "languageSystem": "System",
+  "server": "Server",
+  "fingerprint": "Fingerprint",
+  "publicCertificate": "Public certificate",
+  "disconnect": "Disconnect from this server",
+  "devices": "Connected devices",
+  "thisDevice": "This device",
+  "lastSeen": "Last seen {date}",
+  "@lastSeen": {
+    "placeholders": {
+      "date": {
+        "type": "DateTime",
+        "format": "yMMMd"
+      }
+    }
+  },
+  "revoke": "Revoke"
+}
